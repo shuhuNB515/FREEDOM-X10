@@ -73,17 +73,17 @@ var version = "dev"
 var revision = ""
 
 const banner = `
-    _    ____ _____ _______  __
-   / \  |  _ \_   _| ____\ \/ /
-  / _ \ | |_) || | |  _|  \  /
- / ___ \|  _ < | | | |___ /  \
-/_/   \_\_| \_\|_| |_____/_/\_\
+ _____ ____  _____ _____ ____   ___  __  __     __  ___  ___  
+|  ___|  _ \| ____| ____|  _ \ / _ \|  \/  |    \ \/ / |/ _ \ 
+| |_  | |_) |  _| |  _| | | | | | | | |\/| |_____\  /| | | | |
+|  _| |  _ <| |___| |___| |_| | |_| | |  | |_____/  \| | |_| |
+|_|   |_| \_\_____|_____|____/ \___/|_|  |_|    /_/\_\_|\___/ 
 `
 
 // printBanner writes the startup banner + version/runtime info to stdout.
 func printBanner(addr string) {
 	fmt.Print(banner)
-	fmt.Println(clihelp.T("  AI autonomous penetration testing system", "  Sistem pengujian penetrasi otonom berbasis AI"))
+	fmt.Println(clihelp.T("  FREEDOM-X10 · 自由之翼 SRC 安全评估引擎 (powered by ARTEX AGPL-3.0)", "  FREEDOM-X10 · AI security assessment engine (powered by ARTEX AGPL-3.0)"))
 	fmt.Printf(clihelp.T("  version %s  ·  %s/%s  ·  %s  ·  listening on %s\n\n", "  versi %s  ·  %s/%s  ·  %s  ·  mendengarkan pada %s\n\n"),
 		version, runtime.GOOS, runtime.GOARCH, runtime.Version(), addr)
 }

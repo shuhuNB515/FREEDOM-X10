@@ -98,6 +98,8 @@ export function ThemeBootScript() {
         root.setAttribute("data-content-layout", contentLayout);
         root.setAttribute("data-navbar-style", navbarStyle);
         root.setAttribute("data-sidebar-variant", sidebarVariant);
+        var mechaBg = readLocal("artex_mecha_bg");
+        root.setAttribute("data-mecha-bg", mechaBg === "off" ? "off" : "on");
         root.setAttribute("data-sidebar-collapsible", sidebarCollapsible);
 
         root.style.colorScheme = resolvedMode === "dark" ? "dark" : "light";

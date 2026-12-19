@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 
 import { AlertTriangle, ShieldCheck } from "lucide-react";
 
+import { PixelWingLogo } from "@/components/pixel-brand-logo";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -48,7 +49,7 @@ export default function LoginPage() {
       // localStorage may still hold credentials while the cookie is gone. Sync first, then start a fresh request,
       // so a server-side guard or route cache cannot bounce the redirect back to the login page still in its checking state.
       auth.setToken(token);
-      window.location.replace("/function/tasks");
+      window.location.replace("/dashboard");
       return;
     }
     api
@@ -70,7 +71,7 @@ export default function LoginPage() {
     try {
       const { token } = await api.login("ARTEX", password);
       auth.setToken(token);
-      window.location.replace("/function/tasks");
+      window.location.replace("/dashboard");
     } catch {
       dispatch({ type: "submitFailed", error: t("Incorrect username or password") });
     } finally {
@@ -95,34 +96,47 @@ export default function LoginPage() {
   const [agreeBefore, agreeAfter = ""] = t("I have read and agree to {terms}").split("{terms}");
 
   return (
-    <div className="flex h-dvh">
-      {/* Left panel */}
-      <div className="hidden flex-col items-center justify-center bg-primary p-12 text-center lg:flex lg:w-1/3">
-        <div className="relative flex items-center justify-center">
-          <div className="absolute size-80 rounded-full border border-primary-foreground/10" />
-          <div className="absolute size-60 rounded-full border border-primary-foreground/15" />
-          <div className="absolute size-40 rounded-full border border-primary-foreground/20" />
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <picture className="contents">
-            <source srcSet="/logo.webp" type="image/webp" />
-            <img src="/logo.png" alt="ARTEX" width={160} height={160} className="relative brightness-0 invert" />
-          </picture>
+    <div className="relative flex min-h-dvh overflow-hidden">
+      {/* Left showcase panel */}
+      <div className="relative hidden flex-col items-start justify-between border-r-2 border-cyan-400/35 bg-slate-950/40 p-10 text-left backdrop-blur-[2px] lg:flex lg:w-5/12">
+        <div className="font-pixel inline-flex items-center gap-2 border-2 border-cyan-400/60 bg-slate-950/80 px-3 py-1.5 text-[11px] tracking-widest text-cyan-300 shadow-[3px_3px_0_rgba(0,229,255,0.35)]">
+          <span className="size-2 bg-emerald-400 animate-pulse" />
+          ZGMF-X10 // 像素安全作战终端
+        </div>
+        <div className="space-y-4 border-2 border-cyan-400/30 bg-slate-950/70 p-6 backdrop-blur-sm shadow-[6px_6px_0_rgba(0,229,255,0.25)]">
+          <div className="relative flex items-center gap-4">
+            <PixelWingLogo className="size-16 shrink-0" />
+            <div>
+              <h1 className="font-pixel text-2xl font-bold tracking-widest text-cyan-200">FREEDOM-X10</h1>
+              <p className="font-mono text-sm text-emerald-300">自由之翼 · SRC 像素安全作战台</p>
+            </div>
+          </div>
+          <p className="max-w-sm text-xs leading-relaxed text-slate-200/90">
+            内置无 FOFA 被动资产枚举、JS 接口提取、双账号授权差分、自动脱敏与 EDUSRC / 企业 SRC / 补天三平台报告导出，严守授权锁面与政军域红线。
+          </p>
+        </div>
+        <div className="font-pixel text-[10px] tracking-wider text-cyan-300/85">
+          SYS.MODE: QUIET_PACED // GOV_MIL_GUARD: ON // POWERED BY ARTEX (AGPL-3.0)
         </div>
       </div>
 
-      {/* Right panel */}
-      <div className="flex w-full items-center justify-center bg-background p-8 lg:w-2/3">
-        <div className="w-full max-w-md space-y-10 py-24 lg:py-32">
-          <div className="space-y-4 text-center">
-            <h2 className="text-2xl font-medium tracking-tight">{t("Sign in")}</h2>
-            <p className="mx-auto max-w-xl text-muted-foreground">
-              {t("Welcome back — enter your password to continue using ARTEX")}
+      {/* Right login card panel */}
+      <div className="flex w-full items-center justify-center p-6 lg:w-7/12">
+        <div className="pixel-panel w-full max-w-md space-y-7 p-8">
+          <div className="space-y-3 text-center">
+            <div className="mx-auto flex items-center justify-center gap-2 lg:hidden">
+              <PixelWingLogo className="size-9" />
+              <span className="font-pixel text-lg tracking-wider text-cyan-300">FREEDOM-X10</span>
+            </div>
+            <h2 className="font-pixel text-2xl font-medium tracking-wider">{t("Sign in")}</h2>
+            <p className="mx-auto max-w-xl text-sm text-muted-foreground">
+              欢迎回到 FREEDOM-X10，请输入登录密码进入作战台
             </p>
           </div>
           <form onSubmit={handleSubmit} className="flex flex-col gap-4">
             <div className="space-y-1.5">
               <Label htmlFor="username">{t("Username")}</Label>
-              <Input id="username" value="ARTEX" readOnly className="bg-muted text-muted-foreground" />
+              <Input id="username" value="COMMANDER · X10" readOnly className="bg-muted font-pixel text-muted-foreground" />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="password">{t("Password")}</Label>

@@ -6,6 +6,7 @@ import {
   Brain,
   Bug,
   ClipboardList,
+  Cpu,
   FolderOpen,
   FolderSync,
   Globe,
@@ -70,6 +71,7 @@ export const sidebarItems: NavGroup[] = [
     id: 1,
     label: t("Overview"),
     items: [
+      { id: "workbench", title: "双引擎作战台", url: "/function/workbench", icon: Cpu, badge: "new" },
       { id: "dashboard", title: t("Dashboard"), url: "/dashboard", icon: LayoutDashboard },
       { id: "chat", title: t("Chat"), url: "/chat", icon: MessageSquare },
     ],

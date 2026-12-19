@@ -4,6 +4,7 @@ import Link from "next/link";
 
 import { useShallow } from "zustand/react/shallow";
 
+import { PixelWingLogo } from "@/components/pixel-brand-logo";
 import {
   Sidebar,
   SidebarContent,
@@ -41,13 +42,14 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton asChild>
-              <Link prefetch={false} href="/function/tasks">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <picture className="contents">
-                  <source srcSet="/logo.webp" type="image/webp" />
-                  <img src="/logo.png" alt="ARTEX" width={40} height={40} className="shrink-0" />
-                </picture>
-                <span className="font-semibold text-base">{APP_CONFIG.name}</span>
+              <Link prefetch={false} href="/dashboard">
+                <PixelWingLogo className="size-8 shrink-0" />
+                <div className="flex min-w-0 flex-col leading-none">
+                  <span className="font-pixel truncate text-sm font-bold tracking-wider text-cyan-300">
+                    {APP_CONFIG.name}
+                  </span>
+                  <span className="truncate font-mono text-[10px] text-muted-foreground">自由之翼 · SRC</span>
+                </div>
               </Link>
             </SidebarMenuButton>
           </SidebarMenuItem>

@@ -293,3 +293,159 @@ html {
 :root:not(.dark) .react-flow {
   color-scheme: light;
 }
+
+/* ==========================================================================
+   FREEDOM-X10 · 16-Bit Anime Pixel-Art Winged Mecha + Cyber Hacker Theme
+   Controlled by html[data-mecha-bg="on"] (toggleable in top bar).
+   ========================================================================== */
+.font-pixel {
+  font-family: var(--font-geist-pixel-square), var(--font-geist-mono), monospace !important;
+}
+
+html[data-mecha-bg="on"] {
+  background-color: #060b14;
+  background-image: url("/bg-freedom-pixel-16bit.png");
+  background-size: cover;
+  background-position: right center;
+  background-repeat: no-repeat;
+  background-attachment: fixed;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  min-height: 100%;
+}
+
+html[data-mecha-bg="on"] body {
+  background-color: transparent !important;
+}
+
+/* Crisp retro CRT scanline + subtle pixel dot-matrix grid at z-index:-1 (never touches portals/dialogs!) */
+html[data-mecha-bg="on"] body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  background:
+    repeating-linear-gradient(
+      0deg,
+      rgba(0, 229, 255, 0.055) 0px,
+      rgba(0, 229, 255, 0.055) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    repeating-linear-gradient(
+      90deg,
+      rgba(0, 255, 157, 0.025) 0px,
+      rgba(0, 255, 157, 0.025) 1px,
+      transparent 1px,
+      transparent 16px
+    ),
+    linear-gradient(
+      102deg,
+      rgba(5, 10, 18, 0.62) 0%,
+      rgba(6, 12, 22, 0.38) 52%,
+      rgba(5, 10, 18, 0.14) 100%
+    );
+}
+
+html[data-mecha-bg="on"]:not(.dark) body::before {
+  background:
+    repeating-linear-gradient(
+      0deg,
+      rgba(14, 116, 144, 0.04) 0px,
+      rgba(14, 116, 144, 0.04) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    linear-gradient(
+      102deg,
+      rgba(241, 248, 254, 0.72) 0%,
+      rgba(232, 244, 252, 0.50) 52%,
+      rgba(218, 236, 248, 0.20) 100%
+    );
+}
+
+html[data-mecha-bg="on"] [data-slot="sidebar-inset"] {
+  background-color: transparent !important;
+}
+
+/* Chunky 16-bit pixel typography on primary headings & badges */
+html[data-mecha-bg="on"] h1,
+html[data-mecha-bg="on"] [data-slot="card-title"] {
+  font-family: var(--font-geist-pixel-square), var(--font-geist-mono), sans-serif;
+  letter-spacing: 0.03em;
+}
+
+/* Retro pixel-stepped sidebar & cards (minimal blur so pixel art behind remains razor sharp) */
+html[data-mecha-bg="on"].dark [data-slot="sidebar-inner"] {
+  background-color: rgba(7, 14, 25, 0.76) !important;
+  backdrop-filter: blur(4px);
+  border-radius: 2px !important;
+  border: 2px solid rgba(0, 229, 255, 0.34) !important;
+  box-shadow: 4px 4px 0px rgba(0, 229, 255, 0.16);
+}
+
+html[data-mecha-bg="on"]:not(.dark) [data-slot="sidebar-inner"] {
+  background-color: rgba(244, 250, 255, 0.80) !important;
+  backdrop-filter: blur(4px);
+  border-radius: 2px !important;
+  border: 2px solid rgba(14, 116, 144, 0.28) !important;
+  box-shadow: 4px 4px 0px rgba(14, 116, 144, 0.12);
+}
+
+html[data-mecha-bg="on"].dark [data-slot="card"] {
+  background-color: rgba(8, 16, 29, 0.72) !important;
+  backdrop-filter: blur(3px);
+  border-radius: 2px !important;
+  border: 2px solid rgba(0, 229, 255, 0.30) !important;
+  box-shadow:
+    4px 4px 0px rgba(0, 229, 255, 0.18),
+    inset 0 0 0 1px rgba(0, 255, 157, 0.08);
+}
+
+html[data-mecha-bg="on"]:not(.dark) [data-slot="card"] {
+  background-color: rgba(255, 255, 255, 0.80) !important;
+  backdrop-filter: blur(3px);
+  border-radius: 2px !important;
+  border: 2px solid rgba(14, 116, 144, 0.26) !important;
+  box-shadow: 4px 4px 0px rgba(14, 116, 144, 0.12);
+}
+
+html[data-mecha-bg="on"].dark [data-slot="dialog-content"] {
+  background-color: rgba(8, 16, 29, 0.94) !important;
+  backdrop-filter: blur(6px);
+  border-radius: 2px !important;
+  border: 2px solid rgba(0, 229, 255, 0.45);
+  box-shadow: 6px 6px 0px rgba(0, 229, 255, 0.24);
+}
+
+html[data-mecha-bg="on"] .pixel-panel {
+  background-color: rgba(8, 16, 29, 0.84);
+  backdrop-filter: blur(4px);
+  border-radius: 2px;
+  border: 2px solid rgba(0, 229, 255, 0.48);
+  box-shadow:
+    6px 6px 0px rgba(0, 229, 255, 0.26),
+    inset 0 0 0 1px rgba(0, 255, 157, 0.14);
+}
+
+html[data-mecha-bg="on"]:not(.dark) .pixel-panel {
+  background-color: rgba(255, 255, 255, 0.88);
+  border-color: rgba(14, 116, 144, 0.42);
+  box-shadow: 6px 6px 0px rgba(14, 116, 144, 0.18);
+}
+
+.mecha-hud-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: 2px !important;
+  border-width: 2px !important;
+  box-shadow: 3px 3px 0px rgba(0, 229, 255, 0.16);
+  transition: transform 120ms steps(2, end), border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.mecha-hud-card:hover {
+  transform: translate(-2px, -2px);
+  border-color: rgba(0, 229, 255, 0.80) !important;
+  box-shadow: 5px 5px 0px rgba(0, 229, 255, 0.38), inset 0 0 0 1px rgba(0, 255, 157, 0.25);
+}

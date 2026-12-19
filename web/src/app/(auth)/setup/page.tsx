@@ -4,6 +4,7 @@ import { useEffect, useReducer } from "react";
 
 import { useRouter } from "next/navigation";
 
+import { PixelWingLogo } from "@/components/pixel-brand-logo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -61,36 +62,29 @@ export default function SetupPage() {
   if (checking) return null;
 
   return (
-    <div className="flex h-dvh">
+    <div className="relative flex min-h-dvh overflow-hidden">
       {/* Left panel */}
-      <div className="hidden flex-col items-center justify-center bg-primary p-12 text-center lg:flex lg:w-1/3">
-        <div className="relative flex items-center justify-center">
-          <div className="absolute size-80 rounded-full border border-primary-foreground/10" />
-          <div className="absolute size-60 rounded-full border border-primary-foreground/15" />
-          <div className="absolute size-40 rounded-full border border-primary-foreground/20" />
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <picture className="contents">
-            <source srcSet="/logo.webp" type="image/webp" />
-            <img src="/logo.png" alt="ARTEX" width={160} height={160} className="relative brightness-0 invert" />
-          </picture>
+      <div className="hidden flex-col items-center justify-center border-r-2 border-cyan-400/35 bg-slate-950/45 p-12 text-center backdrop-blur-[2px] lg:flex lg:w-5/12">
+        <div className="space-y-4 border-2 border-cyan-400/40 bg-slate-950/75 p-8 shadow-[6px_6px_0_rgba(0,229,255,0.28)]">
+          <PixelWingLogo className="mx-auto size-24" />
+          <h1 className="font-pixel text-2xl font-bold tracking-widest text-cyan-200">FREEDOM-X10</h1>
+          <p className="font-mono text-xs text-emerald-300">自由之翼 · SRC 像素安全作战台初始化</p>
         </div>
       </div>
 
       {/* Right panel */}
-      <div className="flex w-full items-center justify-center bg-background p-8 lg:w-2/3">
-        <div className="w-full max-w-md space-y-10 py-24 lg:py-32">
-          <div className="space-y-4 text-center">
-            <h2 className="text-2xl font-medium tracking-tight">
+      <div className="flex w-full items-center justify-center p-6 lg:w-7/12">
+        <div className="pixel-panel w-full max-w-md space-y-8 p-8">
+          <div className="space-y-3 text-center">
+            <h2 className="font-pixel text-2xl font-medium tracking-wider">
               {unavailable ? t("Cannot confirm initialization state") : t("Set initial password")}
             </h2>
-            <p className="mx-auto max-w-xl text-muted-foreground">
+            <p className="mx-auto max-w-xl text-sm text-muted-foreground">
               {unavailable
                 ? t(
                     "The backend or database is temporarily unavailable. To avoid overwriting a password already set on this instance, setup is temporarily closed — restore the service and try again.",
                   )
-                : t(
-                    "First time using ARTEX? Enter the setup token from the server log, then set a login password for the account (at least 12 characters)",
-                  )}
+                : "首次使用 FREEDOM-X10？请输入服务启动日志中的初始化令牌，并设置登录密码（至少 12 位）"}
             </p>
           </div>
           {unavailable ? (

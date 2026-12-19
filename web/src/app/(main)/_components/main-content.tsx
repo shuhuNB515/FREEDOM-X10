@@ -4,14 +4,17 @@ import { type ReactNode, useEffect, useState } from "react";
 
 import { usePathname } from "next/navigation";
 
-import { X } from "lucide-react";
+import { Moon, Sparkles, Sun, X } from "lucide-react";
 
+import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { getLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.client";
+import { persistPreference } from "@/lib/preferences/preferences-storage";
 import { cn } from "@/lib/utils";
+import { usePreferencesStore } from "@/stores/preferences/preferences-provider";
 
 import { SearchDialog } from "./sidebar/search-dialog";
 import { TargetGatePostureBanner } from "./target-gate-posture-banner";
@@ -33,13 +36,38 @@ function isFullBleed(pathname: string) {
 
 const RELEASES_URL = "https://github.com/BaaRai/ARTEX/releases";
 const UPDATE_DISMISSED_KEY = "artex-update-dismissed";
+const MECHA_BG_KEY = "artex_mecha_bg";
 
 export function MainContent({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const resolvedThemeMode = usePreferencesStore((s) => s.resolvedThemeMode);
+  const setThemeMode = usePreferencesStore((s) => s.setThemeMode);
+  const [mechaBg, setMechaBg] = useState(true);
   // Only set when the backend has the opt-in update check on (ARTEX_UPDATE_CHECK) and found a newer release.
   const [latest, setLatest] = useState("");
   // Set when the server started with agent isolation degraded (server/isolation.go): the self-test failure.
   const [degraded, setDegraded] = useState<string | null>(null);
+
+  useEffect(() => {
+    const saved = getLocalStorageValue(MECHA_BG_KEY);
+    const enabled = saved !== "off";
+    setMechaBg(enabled);
+    document.documentElement.setAttribute("data-mecha-bg", enabled ? "on" : "off");
+  }, []);
+
+  const toggleMechaBg = () => {
+    const next = !mechaBg;
+    setMechaBg(next);
+    const val = next ? "on" : "off";
+    setLocalStorageValue(MECHA_BG_KEY, val);
+    document.documentElement.setAttribute("data-mecha-bg", val);
+  };
+
+  const toggleThemeMode = () => {
+    const next = resolvedThemeMode === "dark" ? "light" : "dark";
+    setThemeMode(next);
+    void persistPreference("theme_mode", next);
+  };
 
   useEffect(() => {
     api
@@ -115,6 +143,30 @@ export function MainContent({ children }: { children: ReactNode }) {
               className="mx-2 data-[orientation=vertical]:h-4 data-[orientation=vertical]:self-center"
             />
             <SearchDialog />
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              variant={mechaBg ? "secondary" : "ghost"}
+              size="sm"
+              onClick={toggleMechaBg}
+              className="font-pixel h-7 gap-1.5 px-2.5 text-[11px] tracking-wide"
+              title="切换 16-bit 像素自由高达赛博主题"
+            >
+              <Sparkles className="size-3.5 text-cyan-400" />
+              <span className="hidden sm:inline">{mechaBg ? "像素机甲: ON" : "像素机甲: OFF"}</span>
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={toggleThemeMode}
+              className="size-7"
+              title={resolvedThemeMode === "dark" ? "切换到亮色模式" : "切换到暗色赛博模式"}
+              aria-label="切换明暗主题"
+            >
+              {resolvedThemeMode === "dark" ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
+            </Button>
           </div>
         </div>
       </header>
