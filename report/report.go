@@ -216,6 +216,7 @@ func Markdown(in Input) string {
 			writeFindingSummary(&b, name, f.Summary, false)
 			fmt.Fprintf(&b, "- **Status**: %s\n\n", nz(f.Status, "Not recorded"))
 			writeAssessment(&b, f.Q, f.PoC, "####", true)
+			b.WriteString(valueGateWarning(f.VulnClass, name, f.Summary+"\n"+f.PoC+"\n"+f.Q.Report, f.Q.TrafficCount > 0 || strings.TrimSpace(f.PoC) != ""))
 			b.WriteString(staleReportNotice(f.Q.ReportStale()))
 			b.WriteString(detailedReport(reportBody(f.Q.Report, name, f.Severity), "**Detailed report:**"))
 		}
@@ -237,7 +238,7 @@ func Markdown(in Input) string {
 		b.WriteString("\n")
 	}
 
-	return b.String()
+	return MaskSensitivePII(b.String())
 }
 
 func nz(s, d string) string {

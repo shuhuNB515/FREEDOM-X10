@@ -16,15 +16,19 @@ import (
 )
 
 func writeFindingsEvidenceZip(out io.Writer, findings []*db.DBFinding, stage string, now time.Time) error {
+	return writeFindingsEvidenceZipForPlatform(out, findings, stage, now, "")
+}
+
+func writeFindingsEvidenceZipForPlatform(out io.Writer, findings []*db.DBFinding, stage string, now time.Time, platform report.ReportPlatform) error {
 	zw := zip.NewWriter(out)
-	if err := writeFindingsZipEntries(zw, findings, stage, now); err != nil {
+	if err := writeFindingsZipEntries(zw, findings, stage, now, platform); err != nil {
 		zw.Close()
 		return err
 	}
 	return zw.Close()
 }
 
-func writeFindingsZipEntries(zw *zip.Writer, findings []*db.DBFinding, stage string, now time.Time) error {
+func writeFindingsZipEntries(zw *zip.Writer, findings []*db.DBFinding, stage string, now time.Time, platform report.ReportPlatform) error {
 	store := evidence.New(nil, nil, stage) // private export copy; not subject to GC
 	used := map[string]int{}
 	for _, f := range findings {
@@ -38,7 +42,11 @@ func writeFindingsZipEntries(zw *zip.Writer, findings []*db.DBFinding, stage str
 		if err != nil {
 			return err
 		}
-		if _, err = io.WriteString(w, report.SingleFindingMarkdown(f, now)); err != nil {
+		md := report.SingleFindingMarkdown(f, now)
+		if platform != "" {
+			md = report.SingleFindingMarkdownForPlatform(f, now, platform)
+		}
+		if _, err = io.WriteString(w, md); err != nil {
 			return err
 		}
 		for _, b := range f.TrafficBindings {
@@ -90,11 +98,15 @@ func writeFindingsZipEntries(zw *zip.Writer, findings []*db.DBFinding, stage str
 }
 
 func buildFindingsEvidenceZip(path string, findings []*db.DBFinding, stage string, now time.Time) error {
+	return buildFindingsEvidenceZipForPlatform(path, findings, stage, now, "")
+}
+
+func buildFindingsEvidenceZipForPlatform(path string, findings []*db.DBFinding, stage string, now time.Time, platform report.ReportPlatform) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
-	writeErr := writeFindingsEvidenceZip(f, findings, stage, now)
+	writeErr := writeFindingsEvidenceZipForPlatform(f, findings, stage, now, platform)
 	syncErr := f.Sync()
 	closeErr := f.Close()
 	if err := errors.Join(writeErr, syncErr, closeErr); err != nil {

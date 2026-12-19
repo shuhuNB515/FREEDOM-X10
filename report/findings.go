@@ -65,7 +65,7 @@ func FindingsMarkdown(fs []*db.DBFinding, generatedAt time.Time) string {
 		fmt.Fprintf(&b, "### %d. %s\n\n", i+1, findingHeading(f.Severity, findingTitle(f)))
 		writeExportDetails(&b, f, nil)
 	}
-	return b.String()
+	return MaskSensitivePII(b.String())
 }
 
 // SingleFindingMarkdown renders one Markdown document for a ZIP archive.
@@ -73,7 +73,7 @@ func SingleFindingMarkdown(f *db.DBFinding, generatedAt time.Time) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s\n\n", findingHeading(f.Severity, findingTitle(f)))
 	writeExportDetails(&b, f, &generatedAt)
-	return b.String()
+	return MaskSensitivePII(b.String())
 }
 
 // The standalone document has its own timestamp, section headings and
@@ -103,6 +103,7 @@ func writeExportDetails(b *strings.Builder, f *db.DBFinding, generatedAt *time.T
 	q := qualityFromDBFinding(f)
 	writeAssessment(b, q, f.Evidence, level, len(f.TrafficBindings) == 0)
 	b.WriteString(findingTrafficMarkdown(f, single))
+	b.WriteString(valueGateWarning(f.VulnClass, name, f.Summary+"\n"+f.Evidence+"\n"+f.Report, len(f.TrafficBindings) > 0 || strings.TrimSpace(f.Evidence) != ""))
 	b.WriteString(staleReportNotice(q.ReportStale()))
 	b.WriteString(detailedReportFull(reportBody(f.Report, name, f.Severity), detailHeading))
 }
@@ -202,7 +203,7 @@ func FindingsCSV(fs []*db.DBFinding) []byte {
 			csvCell(nz(f.ReportState, "none")),
 			csvCell(f.TaskDescription),
 			csvCell(f.CreatedAt.Format("2006-01-02 15:04:05")),
-			csvCell(strings.TrimSpace(f.Summary)),
+			csvCell(MaskSensitivePII(strings.TrimSpace(f.Summary))),
 			fmt.Sprint(len(f.TrafficBindings)),
 			csvCell(findingTrafficIDs(f)),
 		})
