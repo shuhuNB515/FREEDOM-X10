@@ -128,7 +128,7 @@ func assembleChatTools(ctx context.Context, agentKey, workDir, proxyAddr, proxyC
 	}
 	tools, def, cleanup := AugmentTools(ctx, agentKey, base)
 	if !isOrchestrationChatAgent(agentKey) && agentKey != "reporter" && !noSandbox {
-		tools = withWebFetch(ctx, tools, proxyAddr, proxyCACert) // WebFetch: routed through the recording proxy for tracing; loads the proxy CA to verify MITM-resigned HTTPS certificates; every redirect hop is gated
+		tools = withWebFetchAndSRCTools(ctx, tools, proxyAddr, proxyCACert) // WebFetch + SRC surface tools: routed through the recording proxy for tracing; loads the proxy CA to verify MITM-resigned HTTPS certificates; every redirect hop is gated
 	}
 	return tools, def, cleanup
 }
