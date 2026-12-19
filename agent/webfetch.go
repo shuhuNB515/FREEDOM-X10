@@ -3,7 +3,9 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/url"
+	"unicode/utf8"
 
 	"github.com/Autumn-27/artex/egress"
 	"github.com/Autumn-27/artex/intercept"
@@ -86,9 +88,54 @@ func (f governedFetch) Call(ctx context.Context, input json.RawMessage, tc *acto
 	if err != nil || u.Host == "" {
 		return f.CoreTool.Call(ctx, input, tc) // the tool reports the bad URL
 	}
-	return egress.Do(egressGovernor(), ctx, u, func() (actool.Result, error) {
+	if blocked, reason := CheckSensitiveDomainBlock(u.Host); blocked {
+		return actool.Errorf(reason), nil
+	}
+	taskID := ""
+	if scope, ok := intercept.TargetScopeFromContext(ctx); ok {
+		taskID = scope.TaskID
+	}
+	if taskID != "" {
+		if paused := defaultFetchBreaker.Check(taskID, u); paused.Paused {
+			return actool.Errorf(paused.LastMessage), nil
+		}
+	}
+	res, callErr := egress.Do(egressGovernor(), ctx, u, func() (actool.Result, error) {
 		return f.CoreTool.Call(ctx, input, tc)
 	})
+	if callErr != nil || taskID == "" {
+		return res, callErr
+	}
+	flat := res.Flatten()
+	status := ParseHTTPStatusFromOutput(flat)
+	cls := ClassifyFetchBlock(status, flat)
+	retryAfter := ExtractRetryAfterHint(flat)
+	st := defaultFetchBreaker.Record(taskID, u, cls, retryAfter)
+	if st.Paused {
+		return actool.Errorf(fmt.Sprintf("%s\n\n原始响应摘要:\n%s", st.LastMessage, clipForBreaker(flat, 600))), nil
+	}
+	if cls != BlockNone && !res.IsError {
+		hint := fmt.Sprintf("\n\n[WebFetch 响应分类: %s]", cls.LabelZH())
+		if retryAfter != "" {
+			hint = fmt.Sprintf("\n\n[WebFetch 响应分类: %s; Retry-After=%s]", cls.LabelZH(), retryAfter)
+		}
+		if cls.TripsBreaker() {
+			hint += fmt.Sprintf("（该主机连续拦截 %d/%d 次，达到阈值将自动熔断）", st.Count, defaultFetchBreaker.threshold)
+		}
+		return actool.Text(flat + hint), nil
+	}
+	return res, nil
+}
+
+func clipForBreaker(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "...(truncated)"
 }
 
 // NewWebFetchTool builds a WebFetch tool configured for ctx (including
