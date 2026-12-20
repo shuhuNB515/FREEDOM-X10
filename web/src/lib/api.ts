@@ -827,10 +827,14 @@ export const api = {
   exportFindings: async (opts: {
     format: "md-single" | "md-zip" | "csv" | "json";
     scope: "filtered" | "all" | "selected";
+    platform?: "auto" | "edusrc" | "enterprise" | "butian" | "cnvd";
     filters?: Omit<FindingQuery, "page" | "pageSize">;
     ids?: string[];
   }) => {
     const p = new URLSearchParams({ format: opts.format, scope: opts.scope });
+    if (opts.platform && (opts.format === "md-single" || opts.format === "md-zip")) {
+      p.set("platform", opts.platform);
+    }
     if (opts.scope === "selected") {
       p.set("ids", (opts.ids ?? []).join(","));
     } else if (opts.scope === "filtered" && opts.filters) {
@@ -852,6 +856,290 @@ export const api = {
     a.remove();
     URL.revokeObjectURL(url);
   },
+
+  // ---- FREEDOM-X10 dual-engine workbench (deterministic Web surface / auth-diff / CNVD code audit) ----
+  workbenchSurfaceScan: (input: {
+    target_url: string;
+    root_domain?: string;
+    include_passive?: boolean;
+    include_search?: boolean;
+    max_hosts_to_probe?: number;
+    max_scripts_per_host?: number;
+  }) =>
+    post<{
+      root_domain: string;
+      started_at: string;
+      duration_ms: number;
+      passive_subdomains: string[];
+      passive_sources: Record<string, number>;
+      hosts: Array<{
+        host: string;
+        url: string;
+        status: number;
+        title?: string;
+        server?: string;
+        content_type?: string;
+        tier: string;
+        tier_reason: string;
+        block_class?: string;
+        fingerprints?: Array<{
+          product: string;
+          category: string;
+          version_hint?: string;
+          evidence: string;
+          generic_candidate: boolean;
+        }>;
+        scripts_count: number;
+        apis_count: number;
+        error?: string;
+      }>;
+      fingerprints: Array<{
+        product: string;
+        category: string;
+        version_hint?: string;
+        evidence: string;
+        generic_candidate: boolean;
+      }>;
+      endpoints: Array<{
+        url: string;
+        host: string;
+        path: string;
+        source: string;
+        risk_tags: string[];
+        priority_score: number;
+        audit_hint: string;
+      }>;
+      hidden_routes: string[];
+      secret_hints: string[];
+      warnings?: string[];
+    }>("/workbench/surface-scan", input),
+
+  workbenchAuthDiff: (input: {
+    root_domain?: string;
+    urls: string[];
+    profiles: Record<string, Record<string, string>>;
+  }) =>
+    post<{
+      root_domain: string;
+      checked_at: string;
+      duration_ms: number;
+      endpoints: Array<{
+        url: string;
+        signals?: string[];
+        outcomes: Array<{
+          profile: string;
+          status: number;
+          bytes: number;
+          block_class?: string;
+          json_keys?: string[];
+          looks_login?: boolean;
+          looks_empty?: boolean;
+          masked_snippet?: string;
+          error?: string;
+          id_card_gate?: {
+            unique_count: number;
+            passed: boolean;
+            masked_samples?: string[];
+          };
+        }>;
+      }>;
+    }>("/workbench/auth-diff", input),
+
+  workbenchTrafficAPIs: (host = "", limit = 80) => {
+    const p = new URLSearchParams({ limit: String(limit) });
+    if (host.trim()) p.set("host", host.trim());
+    return get<{
+      enabled: boolean;
+      proxy?: string;
+      endpoints: Array<{
+        url: string;
+        host: string;
+        path: string;
+        source: string;
+        risk_tags: string[];
+        priority_score: number;
+        audit_hint: string;
+      }>;
+    }>(`/workbench/traffic-apis?${p.toString()}`);
+  },
+
+  workbenchAuditRepos: () =>
+    get<{
+      audit_root: string;
+      repos: Array<{ name: string; rel_path: string; updated_at: string }>;
+    }>("/workbench/audit-repos"),
+
+  workbenchCloneAuditRepo: (input: { repo_url: string; branch?: string; name?: string; depth?: number }) =>
+    post<{ ok: boolean; name: string; rel_path: string; repo_url: string; duration_ms: number }>(
+      "/workbench/audit-repos/clone",
+      input,
+    ),
+
+  workbenchDeleteAuditRepo: (name: string) =>
+    del<{ ok: boolean; deleted: string }>(`/workbench/audit-repos/${encodeURIComponent(name)}`),
+
+  workbenchCodeAudit: (repo_path: string, max_files = 2000) =>
+    post<{
+      repo_name: string;
+      duration_ms: number;
+      files_scanned: number;
+      languages: Record<string, number>;
+      frameworks: string[];
+      manifests: string[];
+      unauth_routes: number;
+      routes: Array<{
+        file: string;
+        line: number;
+        method: string;
+        route: string;
+        auth_guard: string;
+        needs_auth_review: boolean;
+        snippet: string;
+      }>;
+      sink_counts: Record<string, number>;
+      sinks: Array<{
+        id: string;
+        category: string;
+        title: string;
+        severity_hint: string;
+        cwe: string;
+        file: string;
+        line: number;
+        matched_text: string;
+        code_snippet: string;
+        audit_guide: string;
+      }>;
+    }>("/workbench/code-audit", { repo_path, max_files }),
+
+  workbenchGitDiffAudit: (input: {
+    repo_path: string;
+    base_ref?: string;
+    head_ref?: string;
+    last_n?: number;
+  }) =>
+    post<{
+      repo_name: string;
+      diff_range: string;
+      is_git_repo: boolean;
+      duration_ms: number;
+      commits: Array<{ hash: string; date: string; author: string; subject: string }>;
+      changed_files: string[];
+      findings: Array<{
+        kind: string;
+        category: string;
+        severity_hint: string;
+        cwe?: string;
+        title: string;
+        file: string;
+        line: number;
+        added_line: string;
+        audit_guide: string;
+      }>;
+      notes?: string[];
+    }>("/workbench/git-diff-audit", input),
+
+  workbenchCallGraphVariant: (input: {
+    repo_path: string;
+    variant_preset?: string;
+    variant_pattern?: string;
+    max_files?: number;
+  }) =>
+    post<{
+      repo_name: string;
+      duration_ms: number;
+      symbols_indexed: number;
+      global_auth_files: Array<{ file: string; role: string; sample_lines: string }>;
+      reachable_chains: number;
+      call_chains: Array<{
+        sink_id: string;
+        category: string;
+        severity_hint: string;
+        cwe: string;
+        title: string;
+        sink_file: string;
+        sink_line: number;
+        sink_snippet: string;
+        reachable_from_route: boolean;
+        entry_route?: string;
+        entry_auth_guard?: string;
+        hops: Array<{ symbol: string; file: string; line: number; route?: string; auth_guard?: string }>;
+        audit_guide: string;
+      }>;
+      variant_query?: string;
+      unprotected_variants: number;
+      variant_matches: Array<{
+        file: string;
+        line: number;
+        enclosing_symbol: string;
+        matched_text: string;
+        snippet: string;
+        has_local_safeguard: boolean;
+        safeguard_detail?: string;
+        reachable_from_route: boolean;
+        entry_route?: string;
+        hops?: Array<{ symbol: string; file: string; line: number; route?: string; auth_guard?: string }>;
+      }>;
+    }>("/workbench/callgraph-variant", input),
+
+  workbenchAutoPilotPrepareWeb: (input: {
+    target_url: string;
+    org_name?: string;
+    platform?: string;
+    include_passive?: boolean;
+    include_search?: boolean;
+    extra_note?: string;
+  }) =>
+    post<{
+      summary: {
+        root_domain: string;
+        duration_ms: number;
+        passive_subdomains: number;
+        hosts_probed: number;
+        fingerprints: number;
+        endpoints: number;
+        unauth_signal_hits: number;
+      };
+      task_draft: {
+        name: string;
+        description: string;
+        goal: string;
+        platform: string;
+        root_domain?: string;
+        intercept_rules: AssetInterceptRuleInput[];
+        target_gate: boolean;
+        coverage_enabled: boolean;
+      };
+    }>("/workbench/autopilot/prepare-web", input),
+
+  workbenchAutoPilotPrepareCNVD: (input: {
+    repo_path: string;
+    product_name?: string;
+    product_version?: string;
+    extra_note?: string;
+  }) =>
+    post<{
+      summary: {
+        repo_name: string;
+        duration_ms: number;
+        files_scanned: number;
+        frameworks: string[];
+        unauth_routes: number;
+        total_sinks: number;
+        sink_counts: Record<string, number>;
+        reachable_chains?: number;
+        global_auth_files?: number;
+        git_diff_findings?: number;
+      };
+      task_draft: {
+        name: string;
+        description: string;
+        goal: string;
+        platform: string;
+        intercept_rules: AssetInterceptRuleInput[];
+        target_gate: boolean;
+        coverage_enabled: boolean;
+      };
+    }>("/workbench/autopilot/prepare-cnvd", input),
   getFinding: (id: string, contextTaskId?: string) =>
     get<Finding>(
       `/exploration/findings/${id}${contextTaskId ? `?context_task=${encodeURIComponent(contextTaskId)}` : ""}`,
@@ -1437,6 +1725,87 @@ export const api = {
   llmPool: () => get<LLMPoolStatus>("/llm/pool"),
   // Clear the breaker so the next call retries this profile immediately; no id = clear all.
   resetLLMPool: (id?: string) => post<LLMPoolStatus>("/llm/pool/reset", { id: id ? Number(id) : 0 }),
+  // Unified balance + local usage snapshot for official providers and relay gateways.
+  llmBalances: (refresh = false) =>
+    get<{
+      items: Array<{
+        profile_id: number;
+        profile_name: string;
+        format: string;
+        model: string;
+        base_url?: string;
+        is_default: boolean;
+        provider_kind: string;
+        provider_label: string;
+        status: "ok" | "unlimited" | "local_only" | "no_key" | "error";
+        source: "remote_api" | "local_budget" | "local_usage" | "none";
+        currency: string;
+        remaining?: number;
+        total?: number;
+        used?: number;
+        unlimited?: boolean;
+        note?: string;
+        error?: string;
+        checked_at: string;
+        local_calls: number;
+        local_input_tokens: number;
+        local_output_tokens: number;
+        local_cache_read_tokens: number;
+        local_cost?: number;
+        manual_budget?: number;
+        manual_currency?: string;
+        balance_url?: string;
+        auth_mode?: "auto" | "bearer" | "cookie";
+        user_id?: string;
+        has_access_token?: boolean;
+      }>;
+      checked_at: string;
+    }>(`/llm/balances${refresh ? "?refresh=1" : ""}`),
+  llmBalance: (id: number | string, refresh = true) =>
+    get<{
+      profile_id: number;
+      profile_name: string;
+      format: string;
+      model: string;
+      base_url?: string;
+      is_default: boolean;
+      provider_kind: string;
+      provider_label: string;
+      status: "ok" | "unlimited" | "local_only" | "no_key" | "error";
+      source: "remote_api" | "local_budget" | "local_usage" | "none";
+      currency: string;
+      remaining?: number;
+      total?: number;
+      used?: number;
+      unlimited?: boolean;
+      note?: string;
+      error?: string;
+      checked_at: string;
+      local_calls: number;
+      local_input_tokens: number;
+      local_output_tokens: number;
+      local_cache_read_tokens: number;
+      local_cost?: number;
+      manual_budget?: number;
+      manual_currency?: string;
+      balance_url?: string;
+      auth_mode?: "auto" | "bearer" | "cookie";
+      user_id?: string;
+      has_access_token?: boolean;
+    }>(`/llm/profiles/${encodeURIComponent(String(id))}/balance${refresh ? "?refresh=1" : ""}`),
+  saveLLMBalanceConfig: (
+    id: number | string,
+    input: {
+      manual_budget?: number | null;
+      clear_budget?: boolean;
+      currency?: string;
+      balance_url?: string;
+      access_token?: string;
+      clear_access_token?: boolean;
+      auth_mode?: "auto" | "bearer" | "cookie";
+      user_id?: string;
+    },
+  ) => put<ReturnType<typeof api.llmBalance> extends Promise<infer R> ? R : never>(`/llm/profiles/${encodeURIComponent(String(id))}/balance-config`, input),
   // Global retry policy (count + interval for each of the five layers). All zeros = built-in defaults everywhere.
   llmRetryPolicy: () => get<LLMRetryPolicy>("/llm/retry-policy"),
   saveLLMRetryPolicy: (p: LLMRetryPolicy) => post<LLMRetryPolicy>("/llm/retry-policy", p),

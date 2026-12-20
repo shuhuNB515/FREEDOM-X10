@@ -1004,6 +1004,17 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/exploration/findings/asset-tree", perm.Authenticated, s.findingAssetTree)
 	s.handle(mux, "GET /api/exploration/findings/stats", perm.Authenticated, s.findingStats)
 	s.handle(mux, "GET /api/exploration/findings/export", perm.Authenticated, s.findingsExport)
+	s.handle(mux, "POST /api/workbench/surface-scan", perm.Authenticated, s.workbenchSurfaceScan)
+	s.handle(mux, "POST /api/workbench/auth-diff", perm.Authenticated, s.workbenchAuthDiff)
+	s.handle(mux, "GET /api/workbench/traffic-apis", perm.Authenticated, s.workbenchTrafficAPIs)
+	s.handle(mux, "GET /api/workbench/audit-repos", perm.Authenticated, s.workbenchAuditRepos)
+	s.handle(mux, "POST /api/workbench/audit-repos/clone", perm.Authenticated, s.workbenchCloneAuditRepo)
+	s.handle(mux, "DELETE /api/workbench/audit-repos/{name}", perm.Authenticated, s.workbenchDeleteAuditRepo)
+	s.handle(mux, "POST /api/workbench/code-audit", perm.Authenticated, s.workbenchCodeAudit)
+	s.handle(mux, "POST /api/workbench/git-diff-audit", perm.Authenticated, s.workbenchGitDiffAudit)
+	s.handle(mux, "POST /api/workbench/callgraph-variant", perm.Authenticated, s.workbenchCallGraphVariant)
+	s.handle(mux, "POST /api/workbench/autopilot/prepare-web", perm.Authenticated, s.workbenchAutoPilotPrepareWeb)
+	s.handle(mux, "POST /api/workbench/autopilot/prepare-cnvd", perm.Authenticated, s.workbenchAutoPilotPrepareCNVD)
 	s.registerFindingTraffic(mux)
 	s.handle(mux, "GET /api/exploration/findings/{id}", perm.Authenticated, s.getFinding)
 	s.handle(mux, "GET /api/exploration/findings/{id}/lineage", perm.Authenticated, s.findingLineage)
@@ -1172,6 +1183,9 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/llm/pool", perm.Authenticated, s.pgLLMPoolStatus)
 	s.handle(mux, "POST /api/llm/pool/reset", perm.Authenticated, s.pgLLMPoolReset)
 	s.handle(mux, "POST /api/llm/models", perm.Authenticated, s.pgListModels)
+	s.handle(mux, "GET /api/llm/balances", perm.Authenticated, s.pgListLLMBalances)
+	s.handle(mux, "GET /api/llm/profiles/{id}/balance", perm.Authenticated, s.pgGetLLMBalance)
+	s.handle(mux, "PUT /api/llm/profiles/{id}/balance-config", perm.Authenticated, s.pgSaveLLMBalanceConfig)
 
 	// interception rule management
 	s.handle(mux, "GET /api/intercept/rules", perm.Authenticated, s.interceptListRules)
@@ -2944,14 +2958,31 @@ func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
 	}
 
+	rawPlatform := strings.TrimSpace(q.Get("platform"))
+
 	switch format {
 	case "md-single":
-		setDownload("text/markdown; charset=utf-8", "findings-"+stamp+".md")
-		_, _ = w.Write([]byte(report.FindingsMarkdown(fs, now)))
+		if rawPlatform != "" {
+			plat := report.NormalizeReportPlatform(rawPlatform)
+			setDownload("text/markdown; charset=utf-8", "findings-"+string(plat)+"-"+stamp+".md")
+			_, _ = w.Write([]byte(report.FindingsMarkdownForPlatform(fs, now, plat)))
+		} else {
+			setDownload("text/markdown; charset=utf-8", "findings-"+stamp+".md")
+			_, _ = w.Write([]byte(report.FindingsMarkdown(fs, now)))
+		}
 	case "md-zip":
 		path := filepath.Join(stage, "findings.zip")
-		if err := buildFindingsEvidenceZip(path, fs, stage, now); err != nil {
-			writeErr(w, 500, err.Error())
+		var zipErr error
+		zipName := "findings-" + stamp + ".zip"
+		if rawPlatform != "" {
+			plat := report.NormalizeReportPlatform(rawPlatform)
+			zipName = "findings-" + string(plat) + "-" + stamp + ".zip"
+			zipErr = buildFindingsEvidenceZipForPlatform(path, fs, stage, now, plat)
+		} else {
+			zipErr = buildFindingsEvidenceZip(path, fs, stage, now)
+		}
+		if zipErr != nil {
+			writeErr(w, 500, zipErr.Error())
 			return
 		}
 		file, err := os.Open(path)
@@ -2960,7 +2991,7 @@ func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer file.Close()
-		setDownload("application/zip", "findings-"+stamp+".zip")
+		setDownload("application/zip", zipName)
 		http.ServeContent(w, r, "findings.zip", now, file)
 	case "csv":
 		setDownload("text/csv; charset=utf-8", "findings-"+stamp+".csv")
