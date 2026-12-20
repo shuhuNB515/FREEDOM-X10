@@ -13,6 +13,7 @@ import {
   SaveIcon,
   StarIcon,
   Trash2Icon,
+  WalletIcon,
   ZapIcon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -33,6 +34,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
+import { formatTokens } from "@/lib/format";
 import {
   OPENAI_COMPATIBLE_BASE_PLACEHOLDER,
   OPENAI_COMPATIBLE_PRESET,
@@ -45,6 +47,11 @@ import { useReadState } from "@/lib/query/use-fresh-read";
 import type { LLMPoolMember, LLMPoolStatus, LLMProfile } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
+import {
+  BalanceConfigDialog,
+  formatMoney,
+  type LLMBalanceItem,
+} from "./_components/balance-config-dialog";
 import { CachePolicyPreview } from "./_components/cache-policy-preview";
 import { ModelCatalog, ProfileWindowHint } from "./_components/model-catalog";
 import { ProfileRetryFields, RetryPolicyPanel, ZERO_OVERRIDE } from "./_components/retry";
@@ -1327,8 +1334,70 @@ export default function LLMPage() {
   });
   const pool = poolQuery.data ?? null;
 
+  const balancesQuery = useQuery({
+    queryKey: queryKeys.llmBalances(),
+    queryFn: () => api.llmBalances(false),
+    staleTime: 60_000,
+  });
+  const [refreshingBalances, setRefreshingBalances] = React.useState(false);
+  const [refreshingOneId, setRefreshingOneId] = React.useState<string | null>(null);
+  const [configBalanceItem, setConfigBalanceItem] = React.useState<LLMBalanceItem | null>(null);
+
+  const balanceByProfile = React.useMemo(() => {
+    const m = new Map<string, LLMBalanceItem>();
+    for (const item of balancesQuery.data?.items ?? []) {
+      m.set(String(item.profile_id), item);
+    }
+    return m;
+  }, [balancesQuery.data]);
+
+  async function refreshAllBalances() {
+    if (refreshingBalances) return;
+    setRefreshingBalances(true);
+    try {
+      const res = await api.llmBalances(true);
+      queryClient.setQueryData(queryKeys.llmBalances(), res);
+      toast.success("已刷新所有中转站与官方渠道余额");
+    } catch (e) {
+      toast.error(`刷新余额失败：${(e as Error).message}`);
+    } finally {
+      setRefreshingBalances(false);
+    }
+  }
+
+  async function refreshSingleBalance(id: string) {
+    if (refreshingOneId) return;
+    setRefreshingOneId(id);
+    try {
+      const item = await api.llmBalance(id, true);
+      queryClient.setQueryData(
+        queryKeys.llmBalances(),
+        (prev: { items: LLMBalanceItem[]; checked_at: string } | undefined) => {
+          if (!prev) return { items: [item], checked_at: item.checked_at };
+          const exists = prev.items.some((x) => x.profile_id === item.profile_id);
+          return {
+            checked_at: item.checked_at,
+            items: exists
+              ? prev.items.map((x) => (x.profile_id === item.profile_id ? item : x))
+              : [...prev.items, item],
+          };
+        },
+      );
+      toast.success(`已刷新「${item.profile_name}」余额`);
+    } catch (e) {
+      toast.error(`刷新失败：${(e as Error).message}`);
+    } finally {
+      setRefreshingOneId(null);
+    }
+  }
+
   const loadPool = () => refreshQueries(queryClient, { queryKey: queryKeys.llmPool() });
-  const load = () => Promise.all([refreshQueries(queryClient, { queryKey: queryKeys.llmProfiles() }), loadPool()]);
+  const load = () =>
+    Promise.all([
+      refreshQueries(queryClient, { queryKey: queryKeys.llmProfiles() }),
+      loadPool(),
+      refreshQueries(queryClient, { queryKey: queryKeys.llmBalances() }),
+    ]);
 
   // The health badge on each card reads pool state by profile id.
   const health = React.useMemo(() => {
@@ -1376,7 +1445,11 @@ export default function LLMPage() {
             )}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="outline" onClick={() => void refreshAllBalances()} disabled={refreshingBalances}>
+            <RefreshCwIcon className={cn(refreshingBalances && "animate-spin")} />
+            {refreshingBalances ? "查额中…" : "刷新余额"}
+          </Button>
           <Button size="sm" variant="outline" onClick={() => setPoolOpen(true)}>
             <ZapIcon /> {t("Pool settings")}
             {poolOn && (
@@ -1401,6 +1474,12 @@ export default function LLMPage() {
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
             {profiles.map((p) => {
               const h = healthOf(p, health.get(p.id));
+              const bal = balanceByProfile.get(p.id);
+              const totalTok = (bal?.local_input_tokens ?? 0) + (bal?.local_output_tokens ?? 0);
+              const remPct =
+                bal?.total && bal.total > 0 && bal.remaining !== undefined
+                  ? Math.max(0, Math.min(100, (bal.remaining / bal.total) * 100))
+                  : null;
               return (
                 // biome-ignore lint/a11y/useSemanticElements: the card contains its own action buttons; a native <button> would nest buttons (invalid HTML)
                 <Card
@@ -1415,11 +1494,11 @@ export default function LLMPage() {
                     }
                   }}
                   className={cn(
-                    "cursor-pointer gap-0 py-4 outline-none transition-colors hover:border-foreground/30",
+                    "cursor-pointer gap-0 overflow-hidden py-4 outline-none transition-colors hover:border-foreground/30",
                     p.is_default && "border-amber-400/50 bg-amber-400/5",
                   )}
                 >
-                  <CardContent className="grid gap-2 px-4">
+                  <CardContent className="grid min-w-0 gap-2 px-4">
                     <div className="flex items-start gap-2">
                       <StarIcon
                         className={cn(
@@ -1460,6 +1539,115 @@ export default function LLMPage() {
                         ) : (
                           <span>{t("Priority {priority}", { priority: p.priority ?? 0 })}</span>
                         ))}
+                    </div>
+
+                    {/* Balance & local consumption panel */}
+                    <div
+                      className="mt-1 min-w-0 overflow-hidden rounded-lg border border-border/70 bg-muted/25 px-2.5 py-2 text-xs"
+                      onClick={(e) => e.stopPropagation()}
+                      onKeyDown={(e) => e.stopPropagation()}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                          <WalletIcon className="size-3.5 shrink-0 text-emerald-400" />
+                          <span className="truncate font-medium text-foreground">
+                            {!bal
+                              ? balancesQuery.isLoading
+                                ? "余额查询中…"
+                                : "暂无余额数据"
+                              : bal.unlimited
+                                ? "无限额度"
+                                : bal.remaining !== undefined
+                                  ? `${bal.source === "remote_api" ? "实时余额" : "预算余量"} ${formatMoney(bal.remaining, bal.currency)}`
+                                  : bal.local_cost !== undefined
+                                    ? `本台已耗 ${formatMoney(bal.local_cost, bal.currency)}`
+                                    : `本台 ${formatTokens(totalTok)} tok`}
+                          </span>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            className="size-6"
+                            title="刷新此通道余额"
+                            disabled={refreshingOneId === p.id}
+                            onClick={() => void refreshSingleBalance(p.id)}
+                          >
+                            <RefreshCwIcon className={cn("size-3", refreshingOneId === p.id && "animate-spin")} />
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-6 border-cyan-500/40 bg-cyan-500/10 px-2 text-[10px] text-cyan-300 hover:bg-cyan-500/20"
+                            title="配置中转站查额 URL/Cookie/Token 或本地预算"
+                            onClick={() =>
+                              setConfigBalanceItem(
+                                bal ?? {
+                                  profile_id: Number(p.id),
+                                  profile_name: p.name,
+                                  format: p.format,
+                                  model: p.model,
+                                  base_url: p.base_url,
+                                  is_default: p.is_default,
+                                  provider_kind: "custom_relay",
+                                  provider_label: "通道配置",
+                                  status: "local_only",
+                                  source: "local_usage",
+                                  currency: "USD",
+                                  checked_at: "",
+                                  local_calls: 0,
+                                  local_input_tokens: 0,
+                                  local_output_tokens: 0,
+                                  local_cache_read_tokens: 0,
+                                },
+                              )
+                            }
+                          >
+                            余额配置
+                          </Button>
+                        </div>
+                      </div>
+
+                      {remPct !== null && (
+                        <div className="mt-1.5 space-y-1">
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                            <div
+                              className={cn(
+                                "h-full transition-all",
+                                remPct <= 15 ? "bg-rose-500" : remPct <= 35 ? "bg-amber-400" : "bg-emerald-400",
+                              )}
+                              style={{ width: `${remPct}%` }}
+                            />
+                          </div>
+                          <div className="flex justify-between font-mono text-[10px] text-muted-foreground">
+                            <span>已用 {formatMoney(bal?.used, bal?.currency)}</span>
+                            <span>总额 {formatMoney(bal?.total, bal?.currency)}</span>
+                          </div>
+                        </div>
+                      )}
+
+                      {bal && (
+                        <div className="mt-1.5 space-y-1 text-[10px] text-muted-foreground">
+                          <div className="flex flex-wrap items-center justify-between gap-1 font-mono">
+                            <span>
+                              本台 {bal.local_calls} 次 · {formatTokens(totalTok)} tok
+                              {bal.local_cache_read_tokens > 0 ? ` (缓存 ${formatTokens(bal.local_cache_read_tokens)})` : ""}
+                            </span>
+                            {bal.provider_label && (
+                              <Badge variant="outline" className="h-4 px-1.5 font-mono text-[9px]">
+                                {bal.provider_label}
+                              </Badge>
+                            )}
+                          </div>
+                          {bal.note && (
+                            <p className="line-clamp-2 break-words leading-relaxed" title={bal.note}>
+                              {bal.note}
+                            </p>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     <div className="mt-1 flex gap-2">
@@ -1521,6 +1709,26 @@ export default function LLMPage() {
         onSaved={() => void load()}
       />
       <PoolSheet open={poolOpen} onOpenChange={setPoolOpen} pool={pool} error={poolQuery.error} onReload={loadPool} />
+      <BalanceConfigDialog
+        item={configBalanceItem}
+        open={configBalanceItem !== null}
+        onOpenChange={(o) => !o && setConfigBalanceItem(null)}
+        onSaved={(updated) => {
+          queryClient.setQueryData(
+            queryKeys.llmBalances(),
+            (prev: { items: LLMBalanceItem[]; checked_at: string } | undefined) => {
+              if (!prev) return { items: [updated], checked_at: updated.checked_at };
+              const exists = prev.items.some((x) => x.profile_id === updated.profile_id);
+              return {
+                checked_at: updated.checked_at,
+                items: exists
+                  ? prev.items.map((x) => (x.profile_id === updated.profile_id ? updated : x))
+                  : [...prev.items, updated],
+              };
+            },
+          );
+        }}
+      />
     </div>
   );
 }

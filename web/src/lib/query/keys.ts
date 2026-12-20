@@ -23,6 +23,7 @@ export const queryKeys = {
     ["notifyDeliveries", q] as const,
   chatBridges: () => ["chatBridges"] as const,
   llmPool: () => ["llmPool"] as const,
+  llmBalances: () => ["llmBalances"] as const,
   llmRetryPolicy: () => ["llmRetryPolicy"] as const,
   previewLLMPolicy: (input: string) => ["previewLLMPolicy", input] as const,
   missingSkills: () => ["missingSkills"] as const,
