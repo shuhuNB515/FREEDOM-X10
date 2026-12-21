@@ -80,3 +80,8 @@ benchmark-results/
 
 # ignore local docker compose override
 /docker-compose.override.yml
+
+# FREEDOM-X10 cloned open-source audit targets (never commit cloned repos)
+/audit_targets/
+.env.local
+.env.*.local
