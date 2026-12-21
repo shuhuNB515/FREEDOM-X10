@@ -1,0 +1,5 @@
+services:
+  artex:
+    ports: !override
+      - "${ARTEX_BIND_ADDR:-127.0.0.1}:1979:8787"
+      - "127.0.0.1:1980:8788"

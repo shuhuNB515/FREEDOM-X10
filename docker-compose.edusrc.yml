@@ -1,0 +1,24 @@
+services:
+  artex:
+    image: ${FREEDOM_IMAGE:-artex:edusrc-local}
+    environment:
+      ARTEX_NOISE_PROFILE: balanced
+      ARTEX_SHARED_BROWSER: "true"
+      FREEDOM_AUDIT_ROOT: /mnt/extra/audit_targets
+      # Allow official/custom LLM API hosts when host proxy runs TUN Fake-IP (198.18.0.0/15).
+      # Override ARTEX_LLM_PRIVATE_ENDPOINTS in your local .env if you use private/relay gateways.
+      ARTEX_LLM_PRIVATE_ENDPOINTS: "${ARTEX_LLM_PRIVATE_ENDPOINTS:-api.openai.com:443,api.anthropic.com:443,generativelanguage.googleapis.com:443,api.deepseek.com:443,openrouter.ai:443,api.moonshot.cn:443,dashscope.aliyuncs.com:443,ark.cn-beijing.volces.com:443,api.siliconflow.cn:443}"
+    volumes:
+      - ./data/tasks:/app/data/tasks
+      - ./data/egress-audit:/app/data/egress-audit
+      # Panel server gets rw so authenticated operator can 1-click clone/delete open-source audit repos;
+      # artex-runner & artex-worker keep strictly :ro below so AI sandboxes remain read-only.
+      # Configure FREEDOM_HOST_AUDIT_ROOT in .env (must be an absolute host path when using Docker-in-Docker worker binds).
+      - ${FREEDOM_HOST_AUDIT_ROOT:-./audit_targets}:/mnt/extra/audit_targets:rw
+
+  artex-runner:
+    environment:
+      ARTEX_WORKER_EXTRA_BIND_ROOTS: ${FREEDOM_HOST_AUDIT_ROOT:-./audit_targets}
+      ARTEX_WORKER_EXTRA_BINDS: ${FREEDOM_HOST_AUDIT_ROOT:-./audit_targets}:/mnt/extra/audit_targets:ro
+    volumes:
+      - ${FREEDOM_HOST_AUDIT_ROOT:-./audit_targets}:${FREEDOM_HOST_AUDIT_ROOT:-./audit_targets}:ro
