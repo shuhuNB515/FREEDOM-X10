@@ -61,6 +61,7 @@ import { cn } from "@/lib/utils";
 import { useActiveCompany } from "@/stores/company/company-store";
 
 import { AssetTree, assetPathOf } from "./_components/asset-tree";
+import { SubmissionWorkbenchDialog } from "./_components/submission-workbench-dialog";
 import {
   FINDING_REPORT_STATES,
   FINDING_STATUSES,
@@ -76,6 +77,7 @@ import {
 import {
   createInitialFindingsPageState,
   type ExportFormat,
+  type ExportPlatform,
   type ExportScope,
   FINDING_VIEWS,
   type FindingEditUpdate,
@@ -95,6 +97,7 @@ export default function FindingsPage() {
   // flat and grouped lists, the asset tree and the stat cards all send `company`.
   // Undefined means all companies.
   const company = useActiveCompany();
+  const [submissionFinding, setSubmissionFinding] = React.useState<Finding | null>(null);
   const [urlView, setUrlView] = useQueryState("view", "flat", FINDING_VIEWS);
   const [state, dispatch] = React.useReducer(findingsPageReducer, urlView as FindingView, (initialView) => ({
     ...createInitialFindingsPageState(),
@@ -255,6 +258,7 @@ export default function FindingsPage() {
       await api.exportFindings({
         format: exportDialog.format,
         scope: exportDialog.scope,
+        platform: exportDialog.platform,
         filters: {
           severity,
           status,
@@ -845,6 +849,7 @@ export default function FindingsPage() {
     onRetest: setRetestFinding,
     activeRetests,
     onDeepen: openDeepen,
+    onPrepareSubmission: setSubmissionFinding,
     onDelete: deleteFinding,
   };
 
@@ -1429,6 +1434,39 @@ export default function FindingsPage() {
                 </label>
               </RadioGroup>
             </div>
+
+            {(exportDialog.format === "md-single" || exportDialog.format === "md-zip") && (
+              <div className="flex flex-col gap-2">
+                <span className="text-xs text-muted-foreground">报告平台模板（自动脱敏 + 价值门槛）</span>
+                <RadioGroup
+                  value={exportDialog.platform}
+                  onValueChange={(v) =>
+                    dispatch({ type: "exportDialogChanged", patch: { platform: v as ExportPlatform } })
+                  }
+                >
+                  <label htmlFor="export-platform-auto" className="flex items-center gap-2 text-sm">
+                    <RadioGroupItem id="export-platform-auto" value="auto" />
+                    自动识别（按目标域名 / 任务自动匹配 EDUSRC / 企业 SRC / 补天）
+                  </label>
+                  <label htmlFor="export-platform-edusrc" className="flex items-center gap-2 text-sm">
+                    <RadioGroupItem id="export-platform-edusrc" value="edusrc" />
+                    EDUSRC 教育漏洞平台（危害性四问 · 身份证 &gt; 3 门槛 · A/B 分类）
+                  </label>
+                  <label htmlFor="export-platform-enterprise" className="flex items-center gap-2 text-sm">
+                    <RadioGroupItem id="export-platform-enterprise" value="enterprise" />
+                    企业 SRC / 商业众测（业务线 CIA 影响 · 双对照证据 · 合规边界）
+                  </label>
+                  <label htmlFor="export-platform-butian" className="flex items-center gap-2 text-sm">
+                    <RadioGroupItem id="export-platform-butian" value="butian" />
+                    补天漏洞响应平台（事件型 / 通用型厂商模板 · 最小脱敏证明）
+                  </label>
+                  <label htmlFor="export-platform-cnvd" className="flex items-center gap-2 text-sm">
+                    <RadioGroupItem id="export-platform-cnvd" value="cnvd" />
+                    CNVD 国家信息安全漏洞共享平台（通用型组件 · 精确版本与源码根因）
+                  </label>
+                </RadioGroup>
+              </div>
+            )}
           </div>
 
           <DialogFooter>
@@ -1448,6 +1486,12 @@ export default function FindingsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <SubmissionWorkbenchDialog
+        finding={submissionFinding}
+        open={submissionFinding !== null}
+        onOpenChange={(o) => !o && setSubmissionFinding(null)}
+      />
     </div>
   );
 }

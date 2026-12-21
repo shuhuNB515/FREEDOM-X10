@@ -7,6 +7,7 @@ import Link from "next/link";
 import {
   ArrowUpRightIcon,
   ChevronRightIcon,
+  ClipboardCheckIcon,
   FileTextIcon,
   FlaskConicalIcon,
   RotateCcwIcon,
@@ -173,6 +174,7 @@ interface FindingsTableProps {
   onRetest: (finding: Finding) => void;
   activeRetests: Record<string, ActiveFindingRetest>;
   onDeepen: (finding: Finding) => void;
+  onPrepareSubmission?: (finding: Finding) => void;
   onDelete: (finding: Finding) => void;
   /** The select-all checkbox's accessibility label; the flat and grouped views word it differently. */
   selectAllLabel?: string;
@@ -197,6 +199,7 @@ export function FindingsTable({
   onRetest,
   activeRetests,
   onDeepen,
+  onPrepareSubmission,
   onDelete,
   selectAllLabel = t("Select all on this page"),
 }: FindingsTableProps) {
@@ -396,6 +399,18 @@ export function FindingsTable({
                         {t("Retest")}
                       </Button>
                     ) : null}
+                    {f.finding_id && onPrepareSubmission && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
+                        onClick={() => onPrepareSubmission(f)}
+                        title="执行脱敏体检、国内 SRC 定级复核并分栏一键复制提交"
+                      >
+                        <ClipboardCheckIcon data-icon="inline-start" />
+                        交洞体检
+                      </Button>
+                    )}
                     {f.finding_id && f.task_id && (
                       <Button size="sm" variant="ghost" onClick={() => onDeepen(f)}>
                         <FlaskConicalIcon data-icon="inline-start" />
