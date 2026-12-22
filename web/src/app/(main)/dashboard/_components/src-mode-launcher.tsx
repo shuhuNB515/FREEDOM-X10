@@ -8,17 +8,17 @@ import { useRouter } from "next/navigation";
 import {
   BotIcon,
   Building2Icon,
-  Code2Icon,
   CpuIcon,
   FileCheck2Icon,
   GlobeIcon,
   GraduationCapIcon,
   KeyRoundIcon,
+  LayersIcon,
   RadarIcon,
-  RefreshCwIcon,
   RocketIcon,
   ShieldAlertIcon,
   ShieldCheckIcon,
+  TargetIcon,
   UsersIcon,
   ZapIcon,
 } from "lucide-react";
@@ -73,15 +73,16 @@ const LAUNCH_MODES: LaunchMode[] = [
       "严禁探测目标高校关联企业、外包供应商或其他院校；仅保留具备实质危害的漏洞（身份证信息泄露须满足 >3 条有效 18 位校验和身份证，报告最多贴 4 条脱敏样本）。",
   },
   {
-    id: "edusrc-quick",
-    title: "EDUSRC 快速摸底",
-    subtitle: "无账号黑盒优先，快速清点二级子域、未授权业务接口与敏感路径",
-    badge: "黑盒 · 快速",
-    accent: "text-sky-400 border-sky-500/30 bg-sky-500/10",
-    icon: RadarIcon,
-    templatePrefix: "EDUSRC 单校快速摸底",
-    defaultPlatform: "edusrc",
-    extraChecklist: "先调用 passive_scope_recon 与 js_surface_extract 摸清边缘业务系统，再对高价值读接口执行 auth_diff_probe 匿名核验。",
+    id: "cnvd-blackbox",
+    title: "CNVD 黑盒事件 / 组件挖掘",
+    subtitle: "纯黑盒打法：针对授权单位系统与通用组件指纹（OA/CMS/中间件）深挖高危事件型及组件漏洞",
+    badge: "CNVD · 黑盒",
+    accent: "text-rose-400 border-rose-500/35 bg-rose-500/10",
+    icon: TargetIcon,
+    templatePrefix: "企业 SRC / 商业众测",
+    defaultPlatform: "cnvd",
+    extraChecklist:
+      "纯黑盒优先：结合 subfinder/httpx/katana/ffuf/arjun 与指纹映射的 nuclei 定向标签，重点核验未授权核心数据、SQL注入、文件读写、认证绕过与通用商业组件（OA/教务/中间件）高危漏洞，按 CNVD 标准输出脱敏复现报告。",
   },
   {
     id: "enterprise-src",
@@ -107,7 +108,7 @@ const LAUNCH_MODES: LaunchMode[] = [
   },
   {
     id: "greybox-idor",
-    title: "灰盒双账号越权精测",
+    title: "双账号越权与业务精测",
     subtitle: "填入两组授权测试账号，自动对比匿名 / 账号 A / 账号 B 响应差分定位越权",
     badge: "高产 · 双账号",
     accent: "text-violet-400 border-violet-500/30 bg-violet-500/10",
@@ -119,14 +120,14 @@ const LAUNCH_MODES: LaunchMode[] = [
   },
   {
     id: "api-ai-special",
-    title: "API / 小程序 / AI 专项",
-    subtitle: "针对前后端分离 SPA、REST/GraphQL 接口或 AI/RAG/MCP 业务进行接口面审计",
-    badge: "接口 · AI",
+    title: "API / SPA / 小程序黑盒专项",
+    subtitle: "针对前后端分离 SPA、REST/GraphQL 接口或小程序，深挖异步 JS Chunk 与隐藏参数",
+    badge: "黑盒 · API",
     accent: "text-fuchsia-400 border-fuchsia-500/30 bg-fuchsia-500/10",
     icon: CpuIcon,
     templatePrefix: "API / GraphQL / WebSocket / 小程序接口专项",
     defaultPlatform: "auto",
-    extraChecklist: "优先使用 js_surface_extract 提取前端构建包中的隐藏 API、管理路由与参数名，再逐一进行只读权限边界核验。",
+    extraChecklist: "优先使用 js_surface_extract、katana、arjun 提取前端构建包中的异步 chunk、SourceMap、隐藏管理路由与参数名，再逐一核验权限边界。",
   },
 ];
 
@@ -199,7 +200,7 @@ function inferPlatform(choice: ReportPlatformChoice, host: string, orgName: stri
 }
 
 function platformLabel(p: "edusrc" | "enterprise" | "butian" | "cnvd"): string {
-  if (p === "cnvd") return "CNVD 通用型/组件平台";
+  if (p === "cnvd") return "CNVD 黑盒事件/组件平台";
   if (p === "edusrc") return "EDUSRC 教育漏洞平台";
   if (p === "butian") return "补天漏洞响应平台";
   return "企业 SRC / 商业众测";
@@ -220,25 +221,12 @@ export function SrcModeLauncher({ trafficCaptureOn }: { trafficCaptureOn?: boole
   const [credBPass, setCredBPass] = React.useState("");
   const [submitting, setSubmitting] = React.useState(false);
 
-  // ── 1-Click Auto-Pilot State (Give 1 target -> run end-to-end automatically) ──
-  const [autoMode, setAutoMode] = React.useState<"web" | "cnvd">("web");
+  // ── 1-Click Auto-Pilot State (100% Pure Black-Box: Single Target & Multi-Target Queue) ──
+  const [autoMode, setAutoMode] = React.useState<"single" | "batch">("single");
   const [autoTarget, setAutoTarget] = React.useState("");
-  const [autoRepos, setAutoRepos] = React.useState<Array<{ name: string; rel_path: string }>>([]);
-  const [autoRepo, setAutoRepo] = React.useState("");
-  const [autoCloneUrl, setAutoCloneUrl] = React.useState("");
+  const [autoPlatform, setAutoPlatform] = React.useState<ReportPlatformChoice>("auto");
+  const [batchTargetsText, setBatchTargetsText] = React.useState("");
   const [autoStage, setAutoStage] = React.useState<string>("");
-
-  const refreshRepos = React.useCallback(() => {
-    api
-      .workbenchAuditRepos()
-      .then((r) => {
-        setAutoRepos(r.repos ?? []);
-        if (!autoRepo && r.repos?.length > 0) setAutoRepo(r.repos[0].rel_path);
-      })
-      .catch(() => {
-        // Non-fatal
-      });
-  }, [autoRepo]);
 
   React.useEffect(() => {
     api
@@ -247,8 +235,7 @@ export function SrcModeLauncher({ trafficCaptureOn }: { trafficCaptureOn?: boole
       .catch(() => {
         // Non-fatal: launcher still works with built-in prompt fallback.
       });
-    refreshRepos();
-  }, [refreshRepos]);
+  }, []);
 
   const autoHost = extractHost(autoTarget);
   const autoForbidden = checkForbiddenDomain(autoHost);
@@ -264,16 +251,16 @@ export function SrcModeLauncher({ trafficCaptureOn }: { trafficCaptureOn?: boole
       toast.error(autoForbidden);
       return;
     }
-    setAutoStage("① 零 Token 自动测绘：被动子域 + 组件指纹 + JS 高危接口 + 匿名差分…");
+    setAutoStage("① 零 Token 黑盒预测：被动子域 + 组件指纹 + 异步 Chunk/SourceMap + 匿名差分…");
     try {
       const prep = await api.workbenchAutoPilotPrepareWeb({
         target_url: autoTarget.trim(),
-        platform: "auto",
+        platform: autoPlatform,
         include_passive: true,
         include_search: false,
       });
       setAutoStage(
-        `② 前置发现 ${prep.summary.hosts_probed} 主机 / ${prep.summary.fingerprints} 组件 / ${prep.summary.endpoints} 接口，正在拉起 AI 全托管任务…`,
+        `② 前置发现 ${prep.summary.hosts_probed} 主机 / ${prep.summary.fingerprints} 指纹 / ${prep.summary.endpoints} 接口，正拉起满血黑盒 Worker 任务…`,
       );
       const created = await api.createTask({
         name: prep.task_draft.name,
@@ -284,55 +271,66 @@ export function SrcModeLauncher({ trafficCaptureOn }: { trafficCaptureOn?: boole
         coverageEnabled: prep.task_draft.coverage_enabled,
       });
       toast.success(
-        `全自动托管已启动（前置发现 ${prep.summary.fingerprints} 组件 · ${prep.summary.endpoints} 接口 · ${prep.summary.unauth_signal_hits} 匿名信号）`,
+        `黑盒全自动托管已启动（发现 ${prep.summary.fingerprints} 指纹 · ${prep.summary.endpoints} 接口 · ${prep.summary.unauth_signal_hits} 匿名信号）`,
       );
       router.push(`/function/tasks/detail?id=${encodeURIComponent(created.id)}`);
     } catch (err) {
-      toast.error(`全自动启动失败：${(err as Error).message}`);
+      toast.error(`黑盒全自动启动失败：${(err as Error).message}`);
     } finally {
       setAutoStage("");
     }
   }
 
-  async function handleAutoPilotCNVD(e: React.FormEvent) {
+  async function handleAutoPilotBatch(e: React.FormEvent) {
     e.preventDefault();
     if (autoStage) return;
-    let targetRepo = autoRepo;
-    const rawUrl = autoCloneUrl.trim();
-    if (!targetRepo && !rawUrl) {
-      toast.error("请选择本地源码仓库，或直接粘贴 GitHub / Gitee 开源仓库地址");
+    const rawLines = batchTargetsText
+      .split(/[\r\n,;]+/)
+      .map((s) => s.trim())
+      .filter((s) => s && !s.startsWith("#"));
+    const uniq = Array.from(new Set(rawLines)).slice(0, 15);
+    if (uniq.length === 0) {
+      toast.error("请至少粘贴 1 个已授权目标域名或 URL（每行一个，单批最多 15 个）");
       return;
     }
+    let createdCount = 0;
+    let skippedCount = 0;
     try {
-      if (rawUrl) {
-        setAutoStage("⓪ 正在安全浅克隆公开开源仓库入库（禁用符号链接）…");
-        const cloned = await api.workbenchCloneAuditRepo({ repo_url: rawUrl });
-        targetRepo = cloned.rel_path;
-        setAutoCloneUrl("");
-        refreshRepos();
-        setAutoRepo(cloned.rel_path);
+      for (let i = 0; i < uniq.length; i++) {
+        const raw = uniq[i];
+        const h = extractHost(raw);
+        if (!h || checkForbiddenDomain(h)) {
+          skippedCount++;
+          continue;
+        }
+        setAutoStage(`正在批量前置测绘并建队 (${i + 1}/${uniq.length})：${raw}…`);
+        try {
+          const prep = await api.workbenchAutoPilotPrepareWeb({
+            target_url: raw,
+            platform: autoPlatform,
+            include_passive: true,
+            include_search: false,
+          });
+          await api.createTask({
+            name: prep.task_draft.name,
+            description: prep.task_draft.description,
+            goal: prep.task_draft.goal,
+            interceptRules: prep.task_draft.intercept_rules,
+            targetGate: prep.task_draft.target_gate,
+            coverageEnabled: prep.task_draft.coverage_enabled,
+          });
+          createdCount++;
+        } catch {
+          skippedCount++;
+        }
       }
-      setAutoStage("① 零 Token 深度预扫：Git Diff 增量 + 跨文件调用链 + 8 类高危 Sink + 全局鉴权清单…");
-      const prep = await api.workbenchAutoPilotPrepareCNVD({
-        repo_path: targetRepo,
-      });
-      setAutoStage(
-        `② 定位 ${prep.summary.reachable_chains ?? 0} 条路由直达调用链 / ${prep.summary.git_diff_findings ?? 0} 增量线索 / ${prep.summary.total_sinks} 高危 Sink，正拉起审计+证伪双阶段任务…`,
-      );
-      const created = await api.createTask({
-        name: prep.task_draft.name,
-        description: prep.task_draft.description,
-        goal: prep.task_draft.goal,
-        interceptRules: prep.task_draft.intercept_rules,
-        targetGate: prep.task_draft.target_gate,
-        coverageEnabled: prep.task_draft.coverage_enabled,
-      });
-      toast.success(
-        `CNVD 全自动深度审计已启动（调用链 ${prep.summary.reachable_chains ?? 0} · 增量 Diff ${prep.summary.git_diff_findings ?? 0} · Sink ${prep.summary.total_sinks}）`,
-      );
-      router.push(`/function/tasks/detail?id=${encodeURIComponent(created.id)}`);
-    } catch (err) {
-      toast.error(`CNVD 源码全自动启动失败：${(err as Error).message}`);
+      if (createdCount > 0) {
+        toast.success(`批量黑盒队列创建完成：成功 ${createdCount} 个${skippedCount > 0 ? `，跳过/拦截 ${skippedCount} 个` : ""}`);
+        setBatchTargetsText("");
+        router.push("/function/tasks");
+      } else {
+        toast.error("未能创建任何任务，请检查目标格式或是否命中敏感域名拦截");
+      }
     } finally {
       setAutoStage("");
     }
@@ -486,7 +484,7 @@ export function SrcModeLauncher({ trafficCaptureOn }: { trafficCaptureOn?: boole
               <Link href="/function/workbench">
                 <Button size="sm" className="font-pixel h-7 gap-1.5 border border-cyan-400/60 bg-cyan-500/20 px-2.5 text-[11px] text-cyan-200 hover:bg-cyan-500/35">
                   <CpuIcon className="size-3.5" />
-                  进入双引擎作战台（测绘/差分/CNVD审计）
+                  进入黑盒作战台（测绘 / HAR导入 / 批量筛选）
                 </Button>
               </Link>
               <Link href="/function/findings">
@@ -518,110 +516,118 @@ export function SrcModeLauncher({ trafficCaptureOn }: { trafficCaptureOn?: boole
         </CardHeader>
 
         <CardContent className="space-y-4">
-          {/* ── 1-Click Auto-Pilot Hero Box (Zero Manual Tab Hopping) ── */}
+          {/* ── 1-Click Pure Black-Box Auto-Pilot Hero Box ── */}
           <div className="rounded border-2 border-cyan-400/50 bg-slate-950/65 p-3.5 shadow-[4px_4px_0_rgba(0,229,255,0.22)]">
             <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-pixel inline-flex items-center gap-1.5 text-xs font-bold tracking-wider text-emerald-300">
                   <ZapIcon className="size-3.5 text-amber-300" />
-                  一键全自动托管（AUTO-PILOT · 给一个目标全程自己搞）
+                  一键黑盒全自动托管（AUTO-PILOT · 满血 freedom-worker:v5）
                 </span>
                 <span className="text-[11px] text-muted-foreground">
-                  自动串联：0-Token 前置测绘/指纹/接口/差分（或源码 Sink 扫描） → 自动拉起 AI 全程深挖 → 自动脱敏出报告
+                  0-Token 子域/指纹/异步 Chunk/SourceMap 预扫 → 自动联动 Nuclei/Katana/FFUF/Arjun 深挖 → 按平台脱敏出报告
                 </span>
               </div>
               <div className="flex items-center gap-1 rounded border border-border/70 bg-background/50 p-0.5 text-[11px]">
                 <button
                   type="button"
-                  onClick={() => setAutoMode("web")}
+                  onClick={() => setAutoMode("single")}
                   className={cn(
                     "flex items-center gap-1 rounded px-2.5 py-1 font-medium transition-colors",
-                    autoMode === "web" ? "bg-cyan-500/25 text-cyan-200" : "text-muted-foreground hover:text-foreground",
+                    autoMode === "single" ? "bg-cyan-500/25 text-cyan-200" : "text-muted-foreground hover:text-foreground",
                   )}
                 >
                   <GlobeIcon className="size-3" />
-                  Web 目标全自动
+                  单目标黑盒全自动
                 </button>
                 <button
                   type="button"
-                  onClick={() => setAutoMode("cnvd")}
+                  onClick={() => setAutoMode("batch")}
                   className={cn(
                     "flex items-center gap-1 rounded px-2.5 py-1 font-medium transition-colors",
-                    autoMode === "cnvd" ? "bg-emerald-500/25 text-emerald-200" : "text-muted-foreground hover:text-foreground",
+                    autoMode === "batch" ? "bg-violet-500/25 text-violet-200" : "text-muted-foreground hover:text-foreground",
                   )}
                 >
-                  <Code2Icon className="size-3" />
-                  CNVD 源码全自动
+                  <LayersIcon className="size-3" />
+                  多目标批量黑盒队列
                 </button>
               </div>
             </div>
 
-            {autoMode === "web" ? (
+            {autoMode === "single" ? (
               <form onSubmit={handleAutoPilotWeb} className="space-y-2">
                 <div className="flex flex-col gap-2 sm:flex-row">
                   <Input
                     value={autoTarget}
                     onChange={(e) => setAutoTarget(e.target.value)}
-                    placeholder="直接粘贴已授权目标域名或 URL（如 example.edu.cn / https://app.example.com），无需多余配置"
+                    placeholder="直接粘贴已授权目标域名或 URL（如 example.edu.cn / https://app.example.com）"
                     className="flex-1 font-mono text-xs"
                     disabled={Boolean(autoStage)}
                   />
+                  <select
+                    value={autoPlatform}
+                    onChange={(e) => setAutoPlatform(e.target.value as ReportPlatformChoice)}
+                    disabled={Boolean(autoStage)}
+                    className="h-9 rounded border border-input bg-background px-2.5 text-xs sm:w-40"
+                    title="选择报告与定级标准"
+                  >
+                    <option value="auto">平台：自动识别</option>
+                    <option value="edusrc">EDUSRC 标准</option>
+                    <option value="enterprise">企业 SRC 标准</option>
+                    <option value="butian">补天漏洞标准</option>
+                    <option value="cnvd">CNVD 黑盒标准</option>
+                  </select>
                   <Button
                     type="submit"
                     disabled={Boolean(autoStage) || !autoHost || Boolean(autoForbidden)}
                     className="font-pixel gap-1.5 shrink-0 bg-cyan-500 text-slate-950 hover:bg-cyan-400"
                   >
                     {autoStage ? <Spinner data-icon="inline-start" /> : <ZapIcon className="size-4" />}
-                    {autoStage ? "全自动准备中…" : "一键全自动开挖"}
+                    {autoStage ? "全自动准备中…" : "一键黑盒开挖"}
                   </Button>
                 </div>
                 {autoForbidden && <p className="text-xs font-medium text-destructive">{autoForbidden}</p>}
                 {autoStage && <p className="font-mono text-xs text-cyan-300 animate-pulse">{autoStage}</p>}
               </form>
             ) : (
-              <form onSubmit={handleAutoPilotCNVD} className="space-y-2">
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <Input
-                    value={autoCloneUrl}
-                    onChange={(e) => setAutoCloneUrl(e.target.value)}
-                    placeholder="直接贴 GitHub / Gitee 公开仓库地址一键克隆并开审（或从右侧选已有仓库）"
-                    className="flex-1 font-mono text-xs"
-                    disabled={Boolean(autoStage)}
-                  />
-                  {autoRepos.length > 0 && (
+              <form onSubmit={handleAutoPilotBatch} className="space-y-2">
+                <Textarea
+                  rows={3}
+                  value={batchTargetsText}
+                  onChange={(e) => setBatchTargetsText(e.target.value)}
+                  placeholder={"每行粘贴一个已授权域名或 URL（单批最多 15 个，自动拦截 .gov/.mil）\n例如：\nhttps://portal.example.edu.cn\nhttps://app.example.com"}
+                  className="font-mono text-xs"
+                  disabled={Boolean(autoStage)}
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
                     <select
-                      value={autoRepo}
-                      onChange={(e) => setAutoRepo(e.target.value)}
-                      disabled={Boolean(autoStage) || Boolean(autoCloneUrl.trim())}
-                      className="h-9 rounded border border-input bg-background px-2.5 font-mono text-xs sm:w-44"
+                      value={autoPlatform}
+                      onChange={(e) => setAutoPlatform(e.target.value as ReportPlatformChoice)}
+                      disabled={Boolean(autoStage)}
+                      className="h-8 rounded border border-input bg-background px-2 text-xs"
                     >
-                      {autoRepos.map((r) => (
-                        <option key={r.rel_path} value={r.rel_path}>
-                          {r.name}
-                        </option>
-                      ))}
+                      <option value="auto">平台：自动识别</option>
+                      <option value="edusrc">EDUSRC 标准</option>
+                      <option value="enterprise">企业 SRC 标准</option>
+                      <option value="butian">补天漏洞标准</option>
+                      <option value="cnvd">CNVD 黑盒标准</option>
                     </select>
-                  )}
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="icon"
-                    onClick={refreshRepos}
-                    disabled={Boolean(autoStage)}
-                    title="刷新本地源码目录"
-                  >
-                    <RefreshCwIcon className="size-3.5" />
-                  </Button>
+                    <span className="text-[11px] text-muted-foreground">
+                      每个目标独立锁面建任务；如需先 0-Token 筛选存活与指纹，点上方进入黑盒作战台 Tab 3
+                    </span>
+                  </div>
                   <Button
                     type="submit"
-                    disabled={Boolean(autoStage) || (!autoRepo && !autoCloneUrl.trim())}
-                    className="font-pixel gap-1.5 shrink-0 bg-emerald-500 text-slate-950 hover:bg-emerald-400"
+                    size="sm"
+                    disabled={Boolean(autoStage) || !batchTargetsText.trim()}
+                    className="font-pixel gap-1.5 shrink-0 bg-violet-500 text-white hover:bg-violet-400"
                   >
-                    {autoStage ? <Spinner data-icon="inline-start" /> : <Code2Icon className="size-4" />}
-                    {autoStage ? "全自动准备中…" : autoCloneUrl.trim() ? "克隆并一键挖 CNVD" : "一键全自动挖 CNVD"}
+                    {autoStage ? <Spinner data-icon="inline-start" /> : <LayersIcon className="size-3.5" />}
+                    {autoStage ? "批量建队中…" : "一键批量黑盒建队"}
                   </Button>
                 </div>
-                {autoStage && <p className="font-mono text-xs text-emerald-300 animate-pulse">{autoStage}</p>}
+                {autoStage && <p className="font-mono text-xs text-violet-300 animate-pulse">{autoStage}</p>}
               </form>
             )}
           </div>
@@ -747,7 +753,7 @@ export function SrcModeLauncher({ trafficCaptureOn }: { trafficCaptureOn?: boole
                     className="col-span-2 flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-2 text-xs hover:border-cyan-400/50"
                   >
                     <RadioGroupItem id="launch-plat-cnvd" value="cnvd" />
-                    CNVD 通用型 / 组件标准模板
+                    CNVD 黑盒事件 / 组件标准模板
                   </label>
                 </RadioGroup>
               </div>

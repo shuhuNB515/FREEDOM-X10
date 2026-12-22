@@ -42,6 +42,7 @@ import type { AssetInterceptRuleInput } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 type SurfaceResult = Awaited<ReturnType<typeof api.workbenchSurfaceScan>>;
+type BatchTriageResult = Awaited<ReturnType<typeof api.workbenchBatchTriage>>;
 type ImportAPIsResult = Awaited<ReturnType<typeof api.workbenchImportAPIs>>;
 type AuthDiffResult = Awaited<ReturnType<typeof api.workbenchAuthDiff>>;
 type CodeAuditResult = Awaited<ReturnType<typeof api.workbenchCodeAudit>>;
@@ -124,7 +125,7 @@ function extractRegistrableRoot(raw: string): string {
 
 export default function FreedomWorkbenchPage() {
   const router = useRouter();
-  const [activeTab, setActiveTab] = React.useState<"surface" | "diff" | "audit">("surface");
+  const [activeTab, setActiveTab] = React.useState<"surface" | "diff" | "batch" | "audit">("surface");
 
   // ── Tab 1: Web Surface & Component Fingerprinting ──
   const [targetUrl, setTargetUrl] = React.useState("");
@@ -150,6 +151,15 @@ export default function FreedomWorkbenchPage() {
   const [importBaseUrl, setImportBaseUrl] = React.useState("");
   const [importingApis, setImportingApis] = React.useState(false);
   const [importResult, setImportResult] = React.useState<ImportAPIsResult | null>(null);
+
+  // ── Tab 3: Batch Black-Box Triage & Queue Dispatch ──
+  const [batchRawText, setBatchRawText] = React.useState("");
+  const [runningBatch, setRunningBatch] = React.useState(false);
+  const [batchData, setBatchData] = React.useState<BatchTriageResult | null>(null);
+  const [batchFilter, setBatchFilter] = React.useState<"all" | "high" | "fp" | "alive">("all");
+  const [selectedBatchUrls, setSelectedBatchUrls] = React.useState<Set<string>>(new Set());
+  const [batchPlatform, setBatchPlatform] = React.useState<"auto" | "edusrc" | "enterprise" | "butian" | "cnvd">("auto");
+  const [dispatchingBatch, setDispatchingBatch] = React.useState(false);
 
   // ── Tab 3: CNVD Generic White-Box Code Audit ──
   const [auditRoot, setAuditRoot] = React.useState("/mnt/extra/audit_targets");
@@ -481,7 +491,96 @@ export default function FreedomWorkbenchPage() {
     }
   }
 
-  // ── Handlers: Tab 3 ──
+  // ── Handlers: Tab 3 (Batch Black-Box Triage) ──
+  async function runBatchTriage(e: React.FormEvent) {
+    e.preventDefault();
+    if (!batchRawText.trim() || runningBatch) return;
+    setRunningBatch(true);
+    try {
+      const res = await api.workbenchBatchTriage({
+        raw_text: batchRawText,
+        max_scripts_per_host: 4,
+        concurrency: 5,
+      });
+      setBatchData(res);
+      setBatchFilter("all");
+      const autoPick = res.items
+        .filter((it) => !it.blocked_sensitive && (it.tier === "L3" || it.tier === "L2"))
+        .map((it) => it.url);
+      setSelectedBatchUrls(new Set(autoPick));
+      toast.success(
+        `批量黑盒筛选完成（0 Token，${res.duration_ms}ms）：存活 ${res.alive_count}/${res.total_input}，L3/L2 高价值 ${res.high_value_l3_l2} 台${res.blocked_count > 0 ? `，合规拦截 ${res.blocked_count} 台` : ""}`,
+      );
+    } catch (err) {
+      toast.error(`批量筛选失败: ${(err as Error).message}`);
+    } finally {
+      setRunningBatch(false);
+    }
+  }
+
+  async function dispatchBatchToAI() {
+    if (!batchData || selectedBatchUrls.size === 0 || dispatchingBatch) return;
+    const chosen = batchData.items.filter((it) => selectedBatchUrls.has(it.url) && !it.blocked_sensitive);
+    if (chosen.length === 0) {
+      toast.error("请至少勾选 1 个有效目标");
+      return;
+    }
+    setDispatchingBatch(true);
+    let okCount = 0;
+    try {
+      for (const it of chosen) {
+        const root = it.root_domain || extractRegistrableRoot(it.host || it.url);
+        const tags = it.recommended_nuclei_tags ?? [];
+        const fpDesc = (it.fingerprints ?? []).map((f) => `${f.product}(${f.evidence})`).join("、") || "无特定商业组件指纹";
+        const goal = [
+          `对已授权目标 ${it.url}（主域 ${root} 及其子域）立即执行深度黑盒安全评估（报告标准：${batchPlatform}）：`,
+          tags.length > 0
+            ? `1. 善用 freedom-worker:v5 工具链：优先运行 nuclei -t /opt/nuclei-templates -tags ${tags.join(",")} -severity medium,high,critical -rl 15 -duc -jsonl -o + ingest_scan_output，并用 subfinder/httpx/katana/ffuf/arjun 深挖接口与参数。`
+            : "1. 善用 freedom-worker:v5 工具链（subfinder/httpx/katana/ffuf/arjun/nuclei）挖掘深层业务接口、未授权数据、越权访问、文件读写与参数注入（禁用 curl）。",
+          `2. 严格锁面在 ${root} 及其自有子域内，严禁政军域与关联企业；过滤零危害噪声（身份证泄露须 >3 条有效 18 位号）。`,
+        ].join("\n");
+        const description = [
+          `FREEDOM-X10 批量黑盒雷达派发 · 目标：${it.url} · 分级：${it.tier} (HTTP ${it.status || 0}) · 标题：${it.title || "-"}`,
+          `组件指纹：${fpDesc}`,
+          tags.length > 0 ? `推荐 Nuclei 标签：${tags.join(", ")}` : "",
+          it.sample_apis?.length ? `前置抽取样本 API：\n${it.sample_apis.map((u) => `- ${u}`).join("\n")}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n");
+        try {
+          await api.createTask({
+            name: `[黑盒队列·${it.tier}] ${it.host || root}`,
+            description,
+            goal,
+            interceptRules: [
+              {
+                enabled: true,
+                action: "allow",
+                kind: isIPv4(root) ? "exact_ip" : "domain_suffix",
+                pattern: root,
+                note: "FREEDOM-X10 批量黑盒锁面",
+              },
+            ],
+            targetGate: true,
+            coverageEnabled: true,
+          });
+          okCount++;
+        } catch {
+          // continue remaining targets
+        }
+      }
+      if (okCount > 0) {
+        toast.success(`已为 ${okCount} 个勾选目标创建独立黑盒 AI 任务，正在前往任务队列`);
+        router.push("/function/tasks");
+      } else {
+        toast.error("批量派发失败，请检查任务权限或目标格式");
+      }
+    } finally {
+      setDispatchingBatch(false);
+    }
+  }
+
+  // ── Handlers: Tab 4 (Optional White-Box Audit) ──
   async function cloneOpenSourceRepo(e: React.FormEvent) {
     e.preventDefault();
     if (!cloneRepoUrl.trim() || cloningRepo) return;
@@ -652,6 +751,14 @@ export default function FreedomWorkbenchPage() {
     return surfaceData.endpoints.filter((ep) => ep.risk_tags.includes(selectedRiskTag));
   }, [surfaceData, selectedRiskTag]);
 
+  const filteredBatchItems = React.useMemo(() => {
+    if (!batchData) return [];
+    if (batchFilter === "high") return batchData.items.filter((it) => it.tier === "L3" || it.tier === "L2");
+    if (batchFilter === "fp") return batchData.items.filter((it) => (it.fingerprints?.length ?? 0) > 0);
+    if (batchFilter === "alive") return batchData.items.filter((it) => it.status > 0 && !it.blocked_sensitive);
+    return batchData.items;
+  }, [batchData, batchFilter]);
+
   const filteredSinks = React.useMemo(() => {
     if (!auditData) return [];
     if (sinkCategoryFilter === "ALL") return auditData.sinks;
@@ -682,19 +789,23 @@ export default function FreedomWorkbenchPage() {
         </div>
       </div>
 
-      <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as "surface" | "diff" | "audit")} className="space-y-4">
-        <TabsList className="grid w-full grid-cols-1 sm:grid-cols-3 h-auto gap-1 p-1">
+      <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as "surface" | "diff" | "batch" | "audit")} className="space-y-4">
+        <TabsList className="grid w-full grid-cols-1 sm:grid-cols-4 h-auto gap-1 p-1">
           <TabsTrigger value="surface" className="gap-1.5 py-2 text-xs font-medium">
             <RadarIcon className="size-3.5 text-cyan-400" />
-            1. 黑盒资产 · 深度 JS/SourceMap &amp; 指纹
+            1. 单目标深度测绘 · JS/SourceMap
           </TabsTrigger>
           <TabsTrigger value="diff" className="gap-1.5 py-2 text-xs font-medium">
             <GitCompareArrowsIcon className="size-3.5 text-violet-400" />
-            2. HAR/Swagger 导入 &amp; 多账号越权差分
+            2. HAR/Swagger 导入 &amp; 越权差分
           </TabsTrigger>
-          <TabsTrigger value="audit" className="gap-1.5 py-2 text-xs font-medium">
+          <TabsTrigger value="batch" className="gap-1.5 py-2 text-xs font-medium">
+            <LayersIcon className="size-3.5 text-amber-400" />
+            3. 批量黑盒资产筛选 &amp; 建队
+          </TabsTrigger>
+          <TabsTrigger value="audit" className="gap-1.5 py-2 text-xs font-medium text-muted-foreground">
             <Code2Icon className="size-3.5 text-emerald-400" />
-            3. 源码审计（可选扩展）
+            4. 源码审计（可选）
           </TabsTrigger>
         </TabsList>
 
@@ -1308,7 +1419,221 @@ export default function FreedomWorkbenchPage() {
           )}
         </TabsContent>
 
-        {/* ===================== TAB 3: CNVD GENERIC WHITE-BOX CODE AUDIT ===================== */}
+        {/* ===================== TAB 3: BATCH BLACK-BOX ASSET TRIAGE & QUEUE ===================== */}
+        <TabsContent value="batch" className="space-y-4">
+          <Card className="border-amber-500/35">
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2 text-sm">
+                <LayersIcon className="size-4 text-amber-400" />
+                多目标 0-Token 批量黑盒资产筛选雷达（存活 · L3-L0 分级 · 40+ 指纹 · SourceMap）
+              </CardTitle>
+              <CardDescription className="text-xs">
+                批量粘贴授权范围内的域名或 URL（单批最多 30 个），纯 Go 并发只读探测并在秒级把最值得打的 L3/L2 业务系统与命中组件指纹的目标排到最前面，勾选后一键创建 AI 黑盒深挖队列
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={runBatchTriage} className="space-y-3">
+                <Textarea
+                  rows={5}
+                  value={batchRawText}
+                  onChange={(e) => setBatchRawText(e.target.value)}
+                  placeholder={"每行粘贴一个授权域名或 URL（支持逗号/换行分隔，# 开头为注释，自动硬拦截 .gov/.mil）：\nhttps://portal.example.edu.cn\nhttps://oa.example.com\nhttps://api.example.com:8443"}
+                  className="font-mono text-xs"
+                  disabled={runningBatch}
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] text-muted-foreground">
+                    默认 5 并发低噪只读 GET，自动跳过死站与 404 静态噪声，优先标记 OA / 教务 / 中间件 / Swagger / SourceMap 目标
+                  </span>
+                  <Button type="submit" disabled={runningBatch || !batchRawText.trim()} className="gap-1.5">
+                    {runningBatch ? <Spinner data-icon="inline-start" /> : <LayersIcon className="size-4" />}
+                    {runningBatch ? "并发黑盒筛选中…" : "启动 0-Token 批量黑盒筛选"}
+                  </Button>
+                </div>
+              </form>
+            </CardContent>
+          </Card>
+
+          {batchData && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <Card className="py-3">
+                  <CardContent className="space-y-0.5">
+                    <div className="text-[11px] text-muted-foreground">输入目标 / 耗时</div>
+                    <div className="font-pixel text-xl text-cyan-300">{batchData.total_input}</div>
+                    <div className="text-[10px] text-muted-foreground">{batchData.duration_ms}ms · 0 LLM Token</div>
+                  </CardContent>
+                </Card>
+                <Card className="py-3">
+                  <CardContent className="space-y-0.5">
+                    <div className="text-[11px] text-muted-foreground">存活主机</div>
+                    <div className="font-pixel text-xl text-emerald-300">{batchData.alive_count}</div>
+                    <div className="text-[10px] text-muted-foreground">HTTP 可达目标</div>
+                  </CardContent>
+                </Card>
+                <Card className="py-3">
+                  <CardContent className="space-y-0.5">
+                    <div className="text-[11px] text-muted-foreground">L3 / L2 高价值目标</div>
+                    <div className="font-pixel text-xl text-rose-300">{batchData.high_value_l3_l2}</div>
+                    <div className="text-[10px] text-muted-foreground">已自动置顶并默认勾选</div>
+                  </CardContent>
+                </Card>
+                <Card className="py-3">
+                  <CardContent className="space-y-0.5">
+                    <div className="text-[11px] text-muted-foreground">合规熔断拦截</div>
+                    <div className="font-pixel text-xl text-amber-300">{batchData.blocked_count}</div>
+                    <div className="text-[10px] text-muted-foreground">.gov / .mil 自动阻断</div>
+                  </CardContent>
+                </Card>
+              </div>
+
+              <Card>
+                <CardHeader className="pb-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(
+                        [
+                          ["all", `全部 (${batchData.items.length})`],
+                          ["high", `仅 L3/L2 高价值 (${batchData.high_value_l3_l2})`],
+                          ["fp", `命中组件指纹 (${batchData.items.filter((i) => (i.fingerprints?.length ?? 0) > 0).length})`],
+                          ["alive", `存活 (${batchData.alive_count})`],
+                        ] as const
+                      ).map(([k, lbl]) => (
+                        <button
+                          key={k}
+                          type="button"
+                          onClick={() => setBatchFilter(k)}
+                          className={cn(
+                            "rounded border px-2.5 py-1 text-[11px] transition-colors",
+                            batchFilter === k
+                              ? "border-cyan-400 bg-cyan-500/20 text-cyan-200"
+                              : "border-border/60 text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={batchPlatform}
+                        onChange={(e) => setBatchPlatform(e.target.value as typeof batchPlatform)}
+                        className="h-8 rounded border border-input bg-background px-2 text-xs"
+                      >
+                        <option value="auto">平台：自动识别</option>
+                        <option value="edusrc">EDUSRC</option>
+                        <option value="enterprise">企业 SRC</option>
+                        <option value="butian">补天</option>
+                        <option value="cnvd">CNVD 黑盒</option>
+                      </select>
+                      <Button
+                        size="sm"
+                        onClick={() => void dispatchBatchToAI()}
+                        disabled={dispatchingBatch || selectedBatchUrls.size === 0}
+                        className="gap-1.5 text-xs"
+                      >
+                        {dispatchingBatch ? <Spinner data-icon="inline-start" /> : <RocketIcon className="size-3.5" />}
+                        勾选目标一键建队开挖 ({selectedBatchUrls.size})
+                      </Button>
+                    </div>
+                  </div>
+                </CardHeader>
+                <CardContent className="max-h-[32rem] space-y-2 overflow-y-auto">
+                  {filteredBatchItems.map((it) => {
+                    const checked = selectedBatchUrls.has(it.url);
+                    return (
+                      <div
+                        key={it.input}
+                        className={cn(
+                          "flex flex-wrap items-start justify-between gap-2.5 rounded border p-2.5 text-xs",
+                          it.blocked_sensitive
+                            ? "border-amber-500/50 bg-amber-950/20 opacity-80"
+                            : it.tier === "L3"
+                              ? "border-rose-500/45 bg-rose-950/15"
+                              : "border-border/70 bg-background/45",
+                        )}
+                      >
+                        <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                          <Checkbox
+                            checked={checked}
+                            disabled={Boolean(it.blocked_sensitive)}
+                            onCheckedChange={(v) => {
+                              setSelectedBatchUrls((prev) => {
+                                const next = new Set(prev);
+                                if (v === true) next.add(it.url);
+                                else next.delete(it.url);
+                                return next;
+                              });
+                            }}
+                            className="mt-0.5"
+                          />
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Badge variant="outline" className={cn("font-pixel text-[10px]", TIER_STYLES[it.tier] ?? "")}>
+                                {it.tier}
+                              </Badge>
+                              <span className="break-all font-mono font-semibold text-foreground">{it.url}</span>
+                              {it.status > 0 && (
+                                <Badge variant="outline" className="font-mono text-[10px]">
+                                  HTTP {it.status}
+                                </Badge>
+                              )}
+                              {it.source_maps_count > 0 && (
+                                <Badge variant="outline" className="border-rose-400/60 bg-rose-500/15 font-mono text-[10px] text-rose-200">
+                                  SourceMap ×{it.source_maps_count}
+                                </Badge>
+                              )}
+                              <span className="font-mono text-[10px] text-cyan-300">
+                                JS:{it.scripts_count} · API:{it.apis_count} · {it.duration_ms}ms
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-muted-foreground">
+                              {it.title ? `${it.title} · ` : ""}
+                              {it.tier_reason}
+                              {it.error && !it.blocked_sensitive ? ` (${it.error})` : ""}
+                            </div>
+                            {(it.fingerprints?.length ?? 0) > 0 && (
+                              <div className="flex flex-wrap gap-1 pt-0.5">
+                                {it.fingerprints?.map((fp) => (
+                                  <Badge key={fp.product} variant="outline" className="border-emerald-500/45 bg-emerald-500/10 text-[10px] text-emerald-200">
+                                    {fp.product}
+                                  </Badge>
+                                ))}
+                                {(it.recommended_nuclei_tags ?? []).map((t) => (
+                                  <Badge key={t} variant="outline" className="border-cyan-500/45 bg-cyan-500/10 font-mono text-[10px] text-cyan-200">
+                                    #{t}
+                                  </Badge>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                        {!it.blocked_sensitive && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 shrink-0 gap-1 text-[11px]"
+                            onClick={() => {
+                              setTargetUrl(it.url);
+                              setActiveTab("surface");
+                              toast.info(`已填入 ${it.url} 到单目标深度测绘台`);
+                            }}
+                          >
+                            <RadarIcon className="size-3 text-cyan-400" />
+                            单站深测
+                          </Button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </CardContent>
+              </Card>
+            </div>
+          )}
+        </TabsContent>
+
+        {/* ===================== TAB 4: OPTIONAL WHITE-BOX CODE AUDIT ===================== */}
         <TabsContent value="audit" className="space-y-4">
           <Card>
             <CardHeader className="pb-3">

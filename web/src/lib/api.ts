@@ -928,6 +928,49 @@ export const api = {
       warnings?: string[];
     }>("/workbench/surface-scan", input),
 
+  workbenchBatchTriage: (input: {
+    targets?: string[];
+    raw_text?: string;
+    max_scripts_per_host?: number;
+    concurrency?: number;
+  }) =>
+    post<{
+      started_at: string;
+      duration_ms: number;
+      total_input: number;
+      alive_count: number;
+      high_value_l3_l2: number;
+      blocked_count: number;
+      items: Array<{
+        input: string;
+        url: string;
+        host: string;
+        root_domain: string;
+        status: number;
+        title?: string;
+        server?: string;
+        tier: string;
+        tier_reason: string;
+        block_class?: string;
+        fingerprints?: Array<{
+          product: string;
+          category: string;
+          version_hint?: string;
+          evidence: string;
+          generic_candidate: boolean;
+          nuclei_tags?: string[];
+        }>;
+        recommended_nuclei_tags?: string[];
+        scripts_count: number;
+        apis_count: number;
+        sample_apis?: string[];
+        source_maps_count: number;
+        blocked_sensitive?: boolean;
+        error?: string;
+        duration_ms: number;
+      }>;
+    }>("/workbench/batch-triage", input),
+
   workbenchImportAPIs: (input: {
     content?: string;
     swagger_url?: string;
