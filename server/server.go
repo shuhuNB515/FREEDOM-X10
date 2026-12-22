@@ -1005,6 +1005,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/exploration/findings/stats", perm.Authenticated, s.findingStats)
 	s.handle(mux, "GET /api/exploration/findings/export", perm.Authenticated, s.findingsExport)
 	s.handle(mux, "POST /api/workbench/surface-scan", perm.Authenticated, s.workbenchSurfaceScan)
+	s.handle(mux, "POST /api/workbench/batch-triage", perm.Authenticated, s.workbenchBatchTriage)
 	s.handle(mux, "POST /api/workbench/import-apis", perm.Authenticated, s.workbenchImportAPIs)
 	s.handle(mux, "POST /api/workbench/auth-diff", perm.Authenticated, s.workbenchAuthDiff)
 	s.handle(mux, "GET /api/workbench/traffic-apis", perm.Authenticated, s.workbenchTrafficAPIs)

@@ -49,6 +49,26 @@ func (s *Server) workbenchSurfaceScan(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
+// POST /api/workbench/batch-triage
+// Concurrently probes up to 30 authorized domains/URLs (0 LLM tokens) for live
+// status, L3-L0 tiering, 40+ product fingerprints, Nuclei tags, JS APIs & SourceMaps.
+func (s *Server) workbenchBatchTriage(w http.ResponseWriter, r *http.Request) {
+	var req agent.BatchTriageRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad json: "+err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	defer cancel()
+
+	res, err := agent.RunBatchBlackBoxTriage(ctx, req)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 // POST /api/workbench/import-apis
 // Parses HAR 1.2 / OpenAPI 3 / Swagger 2 / DevTools cURL / Burp Raw HTTP / URLs
 // (or fetches an in-scope Swagger URL) into prioritized endpoints and multi-account
