@@ -7,8 +7,10 @@ import { useRouter } from "next/navigation";
 import {
   ArrowRightIcon,
   Code2Icon,
+  CopyIcon,
   CpuIcon,
   DownloadIcon,
+  FileCodeIcon,
   FingerprintIcon,
   FolderCodeIcon,
   GitBranchIcon,
@@ -21,6 +23,7 @@ import {
   ShieldAlertIcon,
   SparklesIcon,
   Trash2Icon,
+  UploadIcon,
   ZapIcon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -39,6 +42,7 @@ import type { AssetInterceptRuleInput } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 type SurfaceResult = Awaited<ReturnType<typeof api.workbenchSurfaceScan>>;
+type ImportAPIsResult = Awaited<ReturnType<typeof api.workbenchImportAPIs>>;
 type AuthDiffResult = Awaited<ReturnType<typeof api.workbenchAuthDiff>>;
 type CodeAuditResult = Awaited<ReturnType<typeof api.workbenchCodeAudit>>;
 type GitDiffAuditResult = Awaited<ReturnType<typeof api.workbenchGitDiffAudit>>;
@@ -132,7 +136,7 @@ export default function FreedomWorkbenchPage() {
   const [selectedApiUrls, setSelectedApiUrls] = React.useState<Set<string>>(new Set());
   const [dispatchingAI, setDispatchingAI] = React.useState(false);
 
-  // ── Tab 2: Multi-Account Auth Diff & Traffic Import ──
+  // ── Tab 2: Multi-Account Auth Diff & Traffic / HAR / Swagger Import ──
   const [diffRootDomain, setDiffRootDomain] = React.useState("");
   const [diffUrlsText, setDiffUrlsText] = React.useState("");
   const [acctAHeaders, setAcctAHeaders] = React.useState("");
@@ -141,6 +145,11 @@ export default function FreedomWorkbenchPage() {
   const [loadingTraffic, setLoadingTraffic] = React.useState(false);
   const [runningDiff, setRunningDiff] = React.useState(false);
   const [diffData, setDiffData] = React.useState<AuthDiffResult | null>(null);
+  const [importContent, setImportContent] = React.useState("");
+  const [importSwaggerUrl, setImportSwaggerUrl] = React.useState("");
+  const [importBaseUrl, setImportBaseUrl] = React.useState("");
+  const [importingApis, setImportingApis] = React.useState(false);
+  const [importResult, setImportResult] = React.useState<ImportAPIsResult | null>(null);
 
   // ── Tab 3: CNVD Generic White-Box Code Audit ──
   const [auditRoot, setAuditRoot] = React.useState("/mnt/extra/audit_targets");
@@ -252,19 +261,32 @@ export default function FreedomWorkbenchPage() {
         .map((h) => `- [${h.tier}] ${h.url} (HTTP ${h.status}, title=${h.title || "-"}, APIs=${h.apis_count})`)
         .join("\n");
 
+      const nucleiTags = surfaceData.recommended_nuclei_tags ?? [];
       const goal = [
-        `对已授权主域 ${root} 立即执行定向深挖并产出可复现的高价值漏洞报告（无需等待确认参数）：`,
-        "1. 优先按 Description 中的组件指纹、L3/L2 活跃主机与高危语义 API 清单，使用 WebFetch / auth_diff_probe / js_surface_extract 验证未授权敏感数据读取、越权访问、文件读写/导出与已知高危组件配置缺陷（禁用 curl）。",
+        `对已授权主域 ${root} 立即执行黑盒定向深挖并产出可复现的高价值漏洞报告（无需等待确认参数）：`,
+        nucleiTags.length > 0
+          ? `1. 善用 freedom-worker:v5 工具链：优先按已识别指纹运行 nuclei 定向标签（${nucleiTags.join(",")}），并结合 katana / ffuf / arjun / WebFetch / auth_diff_probe 验证未授权、越权、文件读写与参数注入（禁用 curl）。`
+          : "1. 善用 freedom-worker:v5 工具链（subfinder/httpx/katana/ffuf/arjun/nuclei）与 WebFetch / auth_diff_probe 验证未授权敏感数据读取、越权访问、文件读写/导出与已知高危组件配置缺陷（禁用 curl）。",
         "2. 严格锁面在 " + root + " 及其自有子域内，严禁政军域与越界外域；过滤 CORS/响应头/Swagger空壳/空列表等零危害噪声（身份证泄露须 >3 条有效 18 位号）。",
         "3. 每条确认漏洞必须附带双对照抓包证据并自动脱敏。",
       ].join("\n");
 
+      const smLines = (surfaceData.source_maps ?? [])
+        .map((sm) => `- ${sm.map_url} (${sm.source_count} 源文件 · 样本: ${sm.sample_sources.slice(0, 5).join(", ")})`)
+        .join("\n");
+
       const description = [
-        `由 FREEDOM-X10 确定性测绘引擎自动筛选派发 · 主域：${root} · 组件数：${surfaceData.fingerprints.length} · 定向接口数：${list.length}`,
+        `由 FREEDOM-X10 黑盒确定性测绘引擎自动筛选派发 · 主域：${root} · 组件数：${surfaceData.fingerprints.length} · 异步Chunk：${surfaceData.async_chunks_fetched ?? 0} · SourceMap：${surfaceData.source_maps?.length ?? 0} · 定向接口数：${list.length}`,
+        surfaceData.suggested_nuclei_cmd ? `\n[推荐 Nuclei 定向命令]\n${surfaceData.suggested_nuclei_cmd}` : "",
+        smLines ? `\n[已暴露前端 SourceMap (.js.map)]\n${smLines}` : "",
+        surfaceData.api_base_prefixes?.length ? `\n[前端 API 前缀] ${surfaceData.api_base_prefixes.join(", ")}` : "",
+        surfaceData.param_hints?.length ? `\n[敏感业务参数线索] ${surfaceData.param_hints.join(", ")}` : "",
         "\n[已识别产品/组件指纹]\n" + (fpLines || "- 暂未匹配到特定商业组件指纹，按自定义业务系统深入核验"),
         "\n[L3/L2 活跃业务主机]\n" + (hostLines || `- ${surfaceData.hosts[0]?.url ?? "https://" + root}`),
         "\n[高危语义 API 候选清单]\n" + (epLines || "- 请围绕活跃主机使用 js_surface_extract 与 auth_diff_probe 继续挖掘接口"),
-      ].join("\n");
+      ]
+        .filter(Boolean)
+        .join("\n");
 
       const rules: AssetInterceptRuleInput[] = [
         {
@@ -294,6 +316,69 @@ export default function FreedomWorkbenchPage() {
   }
 
   // ── Handlers: Tab 2 ──
+  async function copyText(text: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success(`已复制${label}`);
+    } catch {
+      toast.error("复制失败，请手动复制");
+    }
+  }
+
+  async function handleImportFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 7 * 1024 * 1024) {
+      toast.error("文件超过 7 MB，请导出精简后的 HAR 或仅勾选 XHR/Fetch 请求");
+      return;
+    }
+    try {
+      const text = await file.text();
+      setImportContent(text);
+      toast.success(`已载入文件 ${file.name}（${Math.round(file.size / 1024)} KB），点击「解析并提取接口与会话」即可`);
+    } catch (err) {
+      toast.error(`读取文件失败: ${(err as Error).message}`);
+    } finally {
+      e.target.value = "";
+    }
+  }
+
+  async function runImportAPIs(e: React.FormEvent) {
+    e.preventDefault();
+    if (importingApis || (!importContent.trim() && !importSwaggerUrl.trim())) return;
+    setImportingApis(true);
+    try {
+      const res = await api.workbenchImportAPIs({
+        content: importContent.trim() || undefined,
+        swagger_url: importSwaggerUrl.trim() || undefined,
+        base_url: importBaseUrl.trim() || undefined,
+        root_domain: diffRootDomain.trim() || undefined,
+      });
+      setImportResult(res);
+      if (res.root_domain && !diffRootDomain.trim()) {
+        setDiffRootDomain(res.root_domain);
+      }
+      const roUrls = res.endpoints.filter((ep) => ep.read_only_safe).slice(0, 25).map((ep) => ep.url);
+      const fallbackUrls = roUrls.length > 0 ? roUrls : res.endpoints.slice(0, 25).map((ep) => ep.url);
+      if (fallbackUrls.length > 0) {
+        setDiffUrlsText(fallbackUrls.join("\n"));
+      }
+      if (res.auth_profiles.length > 0 && !acctAHeaders.trim()) {
+        setAcctAHeaders(res.auth_profiles[0].header_text);
+      }
+      if (res.auth_profiles.length > 1 && !acctBHeaders.trim()) {
+        setAcctBHeaders(res.auth_profiles[1].header_text);
+      }
+      toast.success(
+        `解析完成（${res.detected_format.toUpperCase()}）：提取 ${res.endpoints.length} 条业务接口、${res.auth_profiles.length} 组会话凭证（过滤静态 ${res.skipped_static} / 越界 ${res.skipped_out_of_scope}）`,
+      );
+    } catch (err) {
+      toast.error(`导入解析失败: ${(err as Error).message}`);
+    } finally {
+      setImportingApis(false);
+    }
+  }
+
   async function importFromTraffic() {
     setLoadingTraffic(true);
     try {
@@ -584,14 +669,14 @@ export default function FreedomWorkbenchPage() {
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="font-pixel text-lg font-bold tracking-wider text-cyan-200">
-                FREEDOM-X10 // 双引擎安全作战工作台
+                FREEDOM-X10 // 黑盒渗透作战工作台
               </h1>
               <Badge variant="outline" className="font-pixel border-emerald-400/60 bg-emerald-500/15 text-[10px] text-emerald-300">
-                0-TOKEN DETERMINISTIC ENGINE
+                BLACK-BOX V5 · FULL ARSENAL
               </Badge>
             </div>
             <p className="text-xs text-muted-foreground">
-              先用纯 Go 确定性引擎完成「资产分级 · 组件指纹 · JS 高危接口 · 双账号差分 · CNVD 源码 Sink 定位」，再只把真高危线索精准派给 AI 深度核验
+              面向授权黑盒渗透优先打造：0-Token 深度资产/Webpack Chunk/SourceMap 测绘 → 指纹联动 Nuclei 标签 → HAR/Swagger/多账号越权差分 → 满血沙箱 Worker 一键深挖
             </p>
           </div>
         </div>
@@ -601,15 +686,15 @@ export default function FreedomWorkbenchPage() {
         <TabsList className="grid w-full grid-cols-1 sm:grid-cols-3 h-auto gap-1 p-1">
           <TabsTrigger value="surface" className="gap-1.5 py-2 text-xs font-medium">
             <RadarIcon className="size-3.5 text-cyan-400" />
-            1. Web 确定性测绘 & 组件指纹
+            1. 黑盒资产 · 深度 JS/SourceMap &amp; 指纹
           </TabsTrigger>
           <TabsTrigger value="diff" className="gap-1.5 py-2 text-xs font-medium">
             <GitCompareArrowsIcon className="size-3.5 text-violet-400" />
-            2. 双账号越权差分 & 抓包转测
+            2. HAR/Swagger 导入 &amp; 多账号越权差分
           </TabsTrigger>
           <TabsTrigger value="audit" className="gap-1.5 py-2 text-xs font-medium">
             <Code2Icon className="size-3.5 text-emerald-400" />
-            3. CNVD 通用型源码审计引擎
+            3. 源码审计（可选扩展）
           </TabsTrigger>
         </TabsList>
 
@@ -687,11 +772,13 @@ export default function FreedomWorkbenchPage() {
                 </Card>
                 <Card className="py-3">
                   <CardContent className="space-y-0.5">
-                    <div className="text-[11px] text-muted-foreground">隐藏路由 / 密钥线索</div>
+                    <div className="text-[11px] text-muted-foreground">异步 Chunk / SourceMap</div>
                     <div className="font-pixel text-xl text-amber-300">
-                      {surfaceData.hidden_routes.length} / {surfaceData.secret_hints.length}
+                      {surfaceData.async_chunks_fetched ?? 0} / {surfaceData.source_maps?.length ?? 0}
                     </div>
-                    <div className="text-[10px] text-muted-foreground">全部已过脱敏处理</div>
+                    <div className="text-[10px] text-muted-foreground">
+                      隐藏路由 {surfaceData.hidden_routes.length} · 敏感参数 {surfaceData.param_hints?.length ?? 0}
+                    </div>
                   </CardContent>
                 </Card>
               </div>
@@ -702,10 +789,10 @@ export default function FreedomWorkbenchPage() {
                   <CardHeader className="pb-2">
                     <CardTitle className="flex items-center gap-2 text-sm">
                       <FingerprintIcon className="size-4 text-emerald-400" />
-                      组件与通用产品指纹（A 类 / CNVD 线索）
+                      组件指纹与 Nuclei 定向模板联动
                     </CardTitle>
                   </CardHeader>
-                  <CardContent className="space-y-2">
+                  <CardContent className="space-y-2.5">
                     {surfaceData.fingerprints.length === 0 ? (
                       <p className="text-xs text-muted-foreground">未命中已知商用组件指纹（疑似定制业务系统，优先看下方高危 API 与越权）。</p>
                     ) : (
@@ -713,7 +800,7 @@ export default function FreedomWorkbenchPage() {
                         {surfaceData.fingerprints.map((fp) => (
                           <div
                             key={fp.product}
-                            className="flex items-center gap-1.5 rounded border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1.5 text-xs"
+                            className="flex flex-wrap items-center gap-1.5 rounded border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1.5 text-xs"
                           >
                             <span className="font-semibold text-emerald-200">{fp.product}</span>
                             {fp.version_hint && (
@@ -721,14 +808,36 @@ export default function FreedomWorkbenchPage() {
                                 v{fp.version_hint}
                               </Badge>
                             )}
-                            {fp.generic_candidate && (
-                              <Badge variant="outline" className="border-amber-400/60 bg-amber-500/15 text-[10px] text-amber-200">
-                                通用型候选
+                            {(fp.nuclei_tags ?? []).map((t) => (
+                              <Badge key={t} variant="outline" className="border-cyan-400/50 bg-cyan-500/15 font-mono text-[10px] text-cyan-200">
+                                #{t}
                               </Badge>
-                            )}
+                            ))}
                             <span className="font-mono text-[10px] text-muted-foreground">({fp.evidence})</span>
                           </div>
                         ))}
+                      </div>
+                    )}
+                    {surfaceData.suggested_nuclei_cmd && (
+                      <div className="rounded border border-cyan-500/35 bg-cyan-950/20 p-2 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-medium text-cyan-300">
+                            推荐定向 Nuclei 模板命令（freedom-worker:v5 自动携带）
+                          </span>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-6 gap-1 px-2 text-[10px]"
+                            onClick={() => void copyText(surfaceData.suggested_nuclei_cmd ?? "", "Nuclei 定向命令")}
+                          >
+                            <CopyIcon className="size-3" />
+                            复制
+                          </Button>
+                        </div>
+                        <code className="block break-all font-mono text-[10px] text-cyan-100/90">
+                          {surfaceData.suggested_nuclei_cmd}
+                        </code>
                       </div>
                     )}
                   </CardContent>
@@ -770,6 +879,72 @@ export default function FreedomWorkbenchPage() {
                   </CardContent>
                 </Card>
               </div>
+
+              {/* Exposed SourceMaps + SPA Base Prefixes + Sensitive Param Hints */}
+              {((surfaceData.source_maps?.length ?? 0) > 0 ||
+                (surfaceData.api_base_prefixes?.length ?? 0) > 0 ||
+                (surfaceData.param_hints?.length ?? 0) > 0) && (
+                <Card className="border-amber-500/35">
+                  <CardHeader className="pb-2">
+                    <CardTitle className="flex items-center gap-2 text-sm">
+                      <FileCodeIcon className="size-4 text-amber-400" />
+                      前端深度逆向线索（SourceMap 暴露 · API 前缀 · 高频业务参数）
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-3 text-xs">
+                    {(surfaceData.source_maps?.length ?? 0) > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="font-medium text-rose-300">
+                          发现公开暴露的 .js.map SourceMap（{surfaceData.source_maps?.length} 个）
+                        </div>
+                        {surfaceData.source_maps?.map((sm) => (
+                          <div key={sm.map_url} className="rounded border border-rose-500/40 bg-rose-950/20 p-2 space-y-1">
+                            <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
+                              <span className="break-all font-semibold text-rose-200">{sm.map_url}</span>
+                              <span className="text-[10px] text-muted-foreground">
+                                {sm.source_count} 个源文件 · {Math.round(sm.bytes / 1024)} KB
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap gap-1">
+                              {sm.sample_sources.map((src) => (
+                                <Badge key={src} variant="outline" className="font-mono text-[10px] text-amber-200 border-amber-500/40">
+                                  {src}
+                                </Badge>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                      {(surfaceData.api_base_prefixes?.length ?? 0) > 0 && (
+                        <div className="space-y-1">
+                          <div className="text-[11px] text-muted-foreground">检测到的前端 API 前缀（baseURL）</div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {surfaceData.api_base_prefixes?.map((p) => (
+                              <Badge key={p} variant="outline" className="font-mono text-[10px] text-cyan-200 border-cyan-500/40">
+                                {p}
+                              </Badge>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      {(surfaceData.param_hints?.length ?? 0) > 0 && (
+                        <div className="space-y-1">
+                          <div className="text-[11px] text-muted-foreground">提取的高敏业务参数名（可用于 Arjun / 越权参数替换）</div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {surfaceData.param_hints?.map((p) => (
+                              <Badge key={p} variant="outline" className="font-mono text-[10px] text-violet-200 border-violet-500/40">
+                                {p}
+                              </Badge>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
 
               {/* Prioritized Semantic API Matrix */}
               <Card>
@@ -858,8 +1033,133 @@ export default function FreedomWorkbenchPage() {
           )}
         </TabsContent>
 
-        {/* ===================== TAB 2: MULTI-ACCOUNT AUTH DIFF & TRAFFIC ===================== */}
+        {/* ===================== TAB 2: MULTI-ACCOUNT AUTH DIFF & HAR/SWAGGER IMPORT ===================== */}
         <TabsContent value="diff" className="space-y-4">
+          {/* Structured Black-Box Importer: HAR / OpenAPI / Swagger / Burp Raw HTTP / DevTools cURL */}
+          <Card className="border-cyan-500/35">
+            <CardHeader className="pb-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <CardTitle className="flex items-center gap-2 text-sm">
+                    <UploadIcon className="size-4 text-cyan-400" />
+                    一键导入 HAR / OpenAPI / Swagger / Burp 原始报文 / DevTools cURL
+                  </CardTitle>
+                  <CardDescription className="text-xs">
+                    直接上传浏览器导出的 <code className="font-mono">.har</code> 或粘贴 Swagger JSON / cURL / 原始请求，自动剔除静态资源与越界外域，提取业务接口并自动抽离登录态 Cookie / Token 供账号 A / B 一键填入
+                  </CardDescription>
+                </div>
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-cyan-500/50 bg-cyan-500/10 px-2.5 py-1.5 text-xs font-medium text-cyan-200 hover:bg-cyan-500/20">
+                  <UploadIcon className="size-3.5" />
+                  选择 .har / .json 文件
+                  <input
+                    type="file"
+                    accept=".har,.json,.txt"
+                    className="hidden"
+                    onChange={(e) => void handleImportFileUpload(e)}
+                  />
+                </label>
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <form onSubmit={runImportAPIs} className="space-y-2.5">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <Input
+                    value={importSwaggerUrl}
+                    onChange={(e) => setImportSwaggerUrl(e.target.value)}
+                    placeholder="方式 A：直接输入同域 Swagger / OpenAPI JSON URL（如 https://api.example.com/v2/api-docs）"
+                    className="h-8 font-mono text-xs"
+                    disabled={importingApis}
+                  />
+                  <Input
+                    value={importBaseUrl}
+                    onChange={(e) => setImportBaseUrl(e.target.value)}
+                    placeholder="Base URL（可选，Swagger 缺 host 或贴相对路径时填 https://api.example.com）"
+                    className="h-8 font-mono text-xs"
+                    disabled={importingApis}
+                  />
+                </div>
+                <Textarea
+                  rows={3}
+                  value={importContent}
+                  onChange={(e) => setImportContent(e.target.value)}
+                  placeholder={"方式 B：直接粘贴 HAR JSON / Swagger JSON / 浏览器 Copy as cURL / Burp 原始 HTTP 报文（支持自动抽取 Cookie & Authorization 到下方账号框）"}
+                  className="font-mono text-xs"
+                  disabled={importingApis}
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] text-muted-foreground">
+                    提示：已填写下方「授权范围主域锁面」时会自动按主域锁面过滤，并强制拦截 .gov / .mil 域名
+                  </span>
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={importingApis || (!importContent.trim() && !importSwaggerUrl.trim())}
+                    className="gap-1.5 text-xs"
+                  >
+                    {importingApis ? <Spinner data-icon="inline-start" /> : <SparklesIcon className="size-3.5" />}
+                    {importingApis ? "解析提取中…" : "解析并提取接口与会话"}
+                  </Button>
+                </div>
+              </form>
+
+              {importResult && (
+                <div className="space-y-2.5 rounded border border-border/70 bg-background/50 p-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant="outline" className="border-cyan-400/60 bg-cyan-500/15 font-mono text-[10px] text-cyan-200">
+                        格式: {importResult.detected_format.toUpperCase()}
+                      </Badge>
+                      <span className="text-muted-foreground">
+                        主域 <code className="font-mono text-foreground">{importResult.root_domain || "-"}</code> · 业务接口{" "}
+                        <strong className="text-emerald-300">{importResult.endpoints.length}</strong> 条 · 提取会话{" "}
+                        <strong className="text-violet-300">{importResult.auth_profiles.length}</strong> 组（跳过静态 {importResult.skipped_static} / 越界 {importResult.skipped_out_of_scope}）
+                      </span>
+                    </div>
+                  </div>
+                  {importResult.auth_profiles.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-medium text-violet-300">提取到的登录态凭证（点击一键填入账号 A / B）：</div>
+                      <div className="flex flex-wrap gap-2">
+                        {importResult.auth_profiles.map((p) => (
+                          <div key={p.label} className="flex items-center gap-1.5 rounded border border-violet-500/40 bg-violet-950/20 px-2 py-1 text-[11px]">
+                            <span className="font-mono text-violet-200">{p.label}</span>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="h-5 px-1.5 text-[10px]"
+                              onClick={() => {
+                                setAcctAHeaders(p.header_text);
+                                toast.success(`已将 ${p.label} 填入账号 A`);
+                              }}
+                            >
+                              填入账号 A
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="h-5 px-1.5 text-[10px]"
+                              onClick={() => {
+                                setAcctBHeaders(p.header_text);
+                                toast.success(`已将 ${p.label} 填入账号 B`);
+                              }}
+                            >
+                              填入账号 B
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {(importResult.warnings?.length ?? 0) > 0 && (
+                    <p className="text-[11px] text-amber-300">{importResult.warnings?.join("；")}</p>
+                  )}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
           <Card>
             <CardHeader className="pb-3">
               <div className="flex flex-wrap items-center justify-between gap-2">

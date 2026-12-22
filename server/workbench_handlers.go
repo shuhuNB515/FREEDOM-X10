@@ -49,6 +49,28 @@ func (s *Server) workbenchSurfaceScan(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
+// POST /api/workbench/import-apis
+// Parses HAR 1.2 / OpenAPI 3 / Swagger 2 / DevTools cURL / Burp Raw HTTP / URLs
+// (or fetches an in-scope Swagger URL) into prioritized endpoints and multi-account
+// session header drafts for black-box auth differential verification.
+func (s *Server) workbenchImportAPIs(w http.ResponseWriter, r *http.Request) {
+	var req agent.APIImportRequest
+	// Allow up to 8 MiB for browser HAR captures
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<20)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad json: "+err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	defer cancel()
+
+	res, err := agent.ImportBlackBoxAPIs(ctx, req)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 // POST /api/workbench/auth-diff
 func (s *Server) workbenchAuthDiff(w http.ResponseWriter, r *http.Request) {
 	var req agent.AuthDiffMatrixRequest

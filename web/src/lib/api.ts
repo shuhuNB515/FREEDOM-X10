@@ -888,6 +888,7 @@ export const api = {
           version_hint?: string;
           evidence: string;
           generic_candidate: boolean;
+          nuclei_tags?: string[];
         }>;
         scripts_count: number;
         apis_count: number;
@@ -899,6 +900,7 @@ export const api = {
         version_hint?: string;
         evidence: string;
         generic_candidate: boolean;
+        nuclei_tags?: string[];
       }>;
       endpoints: Array<{
         url: string;
@@ -911,8 +913,52 @@ export const api = {
       }>;
       hidden_routes: string[];
       secret_hints: string[];
+      async_chunks_fetched?: number;
+      source_maps?: Array<{
+        map_url: string;
+        script_url: string;
+        source_count: number;
+        sample_sources: string[];
+        bytes: number;
+      }>;
+      api_base_prefixes?: string[];
+      param_hints?: string[];
+      recommended_nuclei_tags?: string[];
+      suggested_nuclei_cmd?: string;
       warnings?: string[];
     }>("/workbench/surface-scan", input),
+
+  workbenchImportAPIs: (input: {
+    content?: string;
+    swagger_url?: string;
+    base_url?: string;
+    root_domain?: string;
+  }) =>
+    post<{
+      detected_format: string;
+      root_domain: string;
+      endpoints: Array<{
+        url: string;
+        host: string;
+        path: string;
+        method: string;
+        source: string;
+        params?: string[];
+        read_only_safe: boolean;
+        risk_tags: string[];
+        priority_score: number;
+        audit_hint: string;
+      }>;
+      auth_profiles: Array<{
+        label: string;
+        host: string;
+        headers: Record<string, string>;
+        header_text: string;
+      }>;
+      skipped_out_of_scope: number;
+      skipped_static: number;
+      warnings?: string[];
+    }>("/workbench/import-apis", input),
 
   workbenchAuthDiff: (input: {
     root_domain?: string;
