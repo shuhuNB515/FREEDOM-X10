@@ -19,6 +19,8 @@ services:
   artex-runner:
     environment:
       ARTEX_WORKER_IMAGE: ${ARTEX_WORKER_IMAGE:-freedom-worker:v5}
+      # Enable host.docker.internal -> host-gateway so local Docker/VM cyber ranges are reachable from task sandboxes.
+      ARTEX_TASK_EXTRA_HOSTS: ${ARTEX_TASK_EXTRA_HOSTS:-host.docker.internal:host-gateway}
       ARTEX_WORKER_EXTRA_BIND_ROOTS: ${FREEDOM_HOST_AUDIT_ROOT:-./audit_targets}
       ARTEX_WORKER_EXTRA_BINDS: ${FREEDOM_HOST_AUDIT_ROOT:-./audit_targets}:/mnt/extra/audit_targets:ro
     volumes:
