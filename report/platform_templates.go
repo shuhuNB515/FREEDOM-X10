@@ -155,28 +155,23 @@ func writePlatformFindingBody(b *strings.Builder, f *db.DBFinding, p ReportPlatf
 
 	switch p {
 	case PlatformEDUSRC:
-		fmt.Fprintf(b, "【%s】%s（EDUSRC 报告）\n\n", sev, title)
-		b.WriteString("- **报告标准**：EDUSRC 单校锁面标准（含危害性四问 + 身份证 > 3 门槛）\n")
-		fmt.Fprintf(b, "- **漏洞类型**：%s\n", nz(f.VulnClass, "待归类"))
-		fmt.Fprintf(b, "- **所属任务 / 归属资产**：%s（请核对域名/ICP/统一认证归属证明）\n", nz(f.TaskDescription, "未填写"))
-		fmt.Fprintf(b, "- **A/B 分类**：B类业务单点 / A类疑似组件通杀（单校任务不出圈，默认标注待跨校核验）\n")
-		fmt.Fprintf(b, "- **发现时间**：%s · **绑定抓包数**：%d\n\n", reportTime(f.CreatedAt), len(f.TrafficBindings))
+		edu := BuildEDUSRCFormFields(f)
+		fmt.Fprintf(b, "【%s】%s（EDUSRC 报告）\n\n", edu.Severity, title)
+		b.WriteString("| EDUSRC 表单项 | 建议填写值 |\n| --- | --- |\n")
+		fmt.Fprintf(b, "| 分类 | %s |\n", edu.Category)
+		fmt.Fprintf(b, "| 等级 | %s |\n", edu.Severity)
+		fmt.Fprintf(b, "| 漏洞单位 | %s |\n", nz(edu.UnitName, "请在 EDUSRC 表单搜索选择所属高校"))
+		fmt.Fprintf(b, "| 开发方（选填项） | %s |\n", nz(edu.Vendor, "选填（无则留空）"))
+		fmt.Fprintf(b, "| 资产所在网段 | %s |\n", edu.NetworkSegment)
+		fmt.Fprintf(b, "| 是否需要账号认证 | %s |\n\n", edu.RequiresAuth)
 		if allWarns != "" {
 			b.WriteString(allWarns)
 		}
-		b.WriteString("### 一、漏洞概述与实质危害（危害性四问）\n\n")
-		fmt.Fprintf(b, "%s\n\n", nz(f.Summary, "_待补充业务背景与实质影响_"))
-		b.WriteString("### 二、复现证据与双对照报文（已自动脱敏）\n\n")
-		if strings.TrimSpace(f.Evidence) != "" {
-			b.WriteString(fencedBlock(f.Evidence) + "\n")
+		if len(edu.VulnURLs) > 0 {
+			b.WriteString("#### 漏洞URL（RFC 1738，一行一个，无空行）\n\n```text\n")
+			b.WriteString(strings.Join(edu.VulnURLs, "\n") + "\n```\n\n")
 		}
-		b.WriteString(findingTrafficMarkdown(f, standalone))
-		if body := strings.TrimSpace(f.Report); body != "" {
-			b.WriteString("### 三、详细分析与修复建议\n\n" + body + "\n\n")
-		}
-		b.WriteString("### 四、未主张的影响与测试清理确认\n\n")
-		b.WriteString("- **未主张的影响**：仅主张以上已绑定证据证实的范围；未验证写删/持久化/跨系统影响。\n")
-		b.WriteString("- **测试清理**：只读最小样本验证（若含测试写入，请补充清理时间与对象）。\n")
+		b.WriteString(edu.ContentMarkdown + "\n")
 
 	case PlatformButian:
 		fmt.Fprintf(b, "【%s】%s（补天标准报告）\n\n", sev, title)
