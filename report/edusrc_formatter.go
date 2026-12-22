@@ -37,11 +37,49 @@ var (
 	reWebFetchPrefix   = regexp.MustCompile(`(?i)\bWebFetch\s*[:：]\s*`)
 	reBracketDebugTags = regexp.MustCompile(`【(?:枚举|差集|命中|HTTP 证据|HTTP证据|探针|基线)】\s*`)
 	reMultiBlankLines  = regexp.MustCompile(`\n{3,}`)
+	reEngReqPrefix     = regexp.MustCompile(`(?im)^Request\s*:`)
+	reEngRespPrefix    = regexp.MustCompile(`(?im)^Response\s*:`)
+	reEngTargetPrefix  = regexp.MustCompile(`(?im)^\*\*Target\*\*:\s*`)
+	reEngSevPrefix     = regexp.MustCompile(`(?im)^\*\*Severity\*\*:\s*`)
 )
+
+// IsMostlyEnglishProse detects legacy English-only report text (ignoring URLs)
+// so domestic Chinese SRC exports automatically prefer Chinese summary/evidence.
+func IsMostlyEnglishProse(text string) bool {
+	stripped := reFullHTTPURL.ReplaceAllString(text, "")
+	var hanCount, asciiLetters int
+	for _, r := range stripped {
+		switch {
+		case r >= 0x4E00 && r <= 0x9FFF:
+			hanCount++
+		case (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z'):
+			asciiLetters++
+		}
+	}
+	total := hanCount + asciiLetters
+	if total < 40 {
+		return false
+	}
+	return asciiLetters*100/total >= 75 && hanCount < 25
+}
+
+// SelectChineseProof prefers cleaned reportText when it is written in Chinese,
+// and falls back to cleaned evidenceText when reportText is empty or legacy English.
+func SelectChineseProof(reportText, evidenceText string) string {
+	cr := CleanTextForHumanReport(reportText)
+	ce := CleanTextForHumanReport(evidenceText)
+	if cr != "" && !IsMostlyEnglishProse(cr) {
+		return cr
+	}
+	if ce != "" {
+		return ce
+	}
+	return cr
+}
 
 // CleanTextForHumanReport removes internal agent/tooling debug strings (such as
 // fact#125, auth_diff_probe(...), UNAUTH_DATA_SIGNAL, WebFetch:, Proof basis:)
-// and applies mandatory PII masking so human SRC reviewers read clean prose.
+// and applies mandatory PII masking so human SRC reviewers read clean Chinese prose.
 func CleanTextForHumanReport(raw string) string {
 	s := strings.ReplaceAll(raw, "\r\n", "\n")
 	s = reProofBasisLine.ReplaceAllString(s, "")
@@ -51,8 +89,14 @@ func CleanTextForHumanReport(raw string) string {
 	s = reInternalSignals.ReplaceAllString(s, "")
 	s = reWebFetchPrefix.ReplaceAllString(s, "")
 	s = reBracketDebugTags.ReplaceAllString(s, "")
+	s = reEngReqPrefix.ReplaceAllString(s, "请求报文：")
+	s = reEngRespPrefix.ReplaceAllString(s, "响应结果：")
+	s = reEngTargetPrefix.ReplaceAllString(s, "**目标地址**：")
+	s = reEngSevPrefix.ReplaceAllString(s, "**危害等级**：")
 	s = strings.ReplaceAll(s, "并标记 ", "")
-	s = strings.ReplaceAll(s, "匿名 200 ", "未登录访问返回 HTTP 200 ")
+	s = strings.ReplaceAll(s, "匿名 200 ", "未登录访问返回状态码 200 ")
+	s = strings.ReplaceAll(s, "body (decoded) contains verbatim:", "解码后的响应正文包含原文：")
+	s = strings.ReplaceAll(s, "PoC（", "复现验证（")
 
 	var kept []string
 	for _, line := range strings.Split(s, "\n") {
@@ -250,12 +294,11 @@ func BuildEDUSRCFormFields(f *db.DBFinding) EDUSRCFormFields {
 
 	urls := ExtractRFC1738URLs(f)
 	cleanSummary := CleanTextForHumanReport(f.Summary)
-	cleanEvidence := CleanTextForHumanReport(f.Evidence)
-	cleanReport := CleanTextForHumanReport(f.Report)
+	cleanProof := SelectChineseProof(f.Report, f.Evidence)
 
 	var md strings.Builder
 	md.WriteString("### 一、漏洞描述\n\n")
-	if cleanSummary != "" {
+	if cleanSummary != "" && !IsMostlyEnglishProse(cleanSummary) {
 		md.WriteString(cleanSummary + "\n\n")
 	} else {
 		fmt.Fprintf(&md, "目标系统存在%s漏洞（%s），%s即可触发并造成实质安全影响。\n\n", cat, title, func() string {
@@ -269,7 +312,7 @@ func BuildEDUSRCFormFields(f *db.DBFinding) EDUSRCFormFields {
 	md.WriteString("### 二、复现步骤\n\n")
 	if len(urls) > 0 {
 		if reqAuth == "否" {
-			md.WriteString("1. 无需登录，直接通过浏览器或 HTTP 客户端访问以下受影响链接：\n")
+			md.WriteString("1. 无需登录，直接通过浏览器或抓包工具访问以下受影响链接：\n")
 		} else {
 			md.WriteString("1. 使用授权测试账号登录后，访问以下受影响接口或页面：\n")
 		}
@@ -282,12 +325,10 @@ func BuildEDUSRCFormFields(f *db.DBFinding) EDUSRCFormFields {
 	}
 
 	md.WriteString("### 三、漏洞证明（已脱敏）\n\n")
-	if cleanReport != "" {
-		md.WriteString(cleanReport + "\n\n")
-	} else if cleanEvidence != "" {
-		md.WriteString(cleanEvidence + "\n\n")
+	if cleanProof != "" {
+		md.WriteString(cleanProof + "\n\n")
 	}
-	if trafficMD := findingTrafficMarkdown(f, true); strings.TrimSpace(trafficMD) != "" {
+	if trafficMD := findingTrafficMarkdownZH(f, true); strings.TrimSpace(trafficMD) != "" {
 		md.WriteString(trafficMD + "\n")
 	}
 	md.WriteString("> **[请在提交前于此处补充浏览器访问/文件内容的关键脱敏截图]**\n\n")

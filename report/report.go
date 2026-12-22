@@ -121,6 +121,19 @@ func (c *findingCounts) writeSummary(b *strings.Builder) {
 	}
 }
 
+// writeSummaryZH renders the severity count table in pure Simplified Chinese for domestic SRC exports.
+func (c *findingCounts) writeSummaryZH(b *strings.Builder) {
+	zhLabels := [...]string{"严重", "高危", "中危", "低危"}
+	b.WriteString("| 危害等级 | 数量 |\n| --- | ---: |\n")
+	for i, label := range zhLabels {
+		fmt.Fprintf(b, "| %s | %d |\n", label, c.severity[i])
+	}
+	if other := c.severity[len(severities)]; other > 0 {
+		fmt.Fprintf(b, "| 其他 / 待定 | %d |\n", other)
+	}
+	b.WriteString("\n")
+}
+
 func findingHeading(severity, name string) string {
 	return fmt.Sprintf("[%s] %s", strings.ToUpper(nz(strings.TrimSpace(severity), "unrated")), name)
 }

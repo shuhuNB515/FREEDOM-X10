@@ -102,7 +102,7 @@ func FindingsMarkdownForPlatform(fs []*db.DBFinding, generatedAt time.Time, plat
 	for _, f := range items {
 		counts.add(f.Severity, qualityFromDBFinding(f))
 	}
-	counts.writeSummary(&b)
+	counts.writeSummaryZH(&b)
 
 	if len(items) == 0 {
 		b.WriteString("_暂无符合条件的有效漏洞。_\n")
@@ -205,40 +205,34 @@ func writePlatformFindingBody(b *strings.Builder, f *db.DBFinding, p ReportPlatf
 		if allWarns != "" {
 			b.WriteString(allWarns)
 		}
-		b.WriteString("### 一、漏洞原理与源码/组件根因\n\n")
-		fmt.Fprintf(b, "%s\n\n", nz(f.Summary, "_待补充漏洞成因、受影响函数/路由及触发前提_"))
+		b.WriteString("### 一、漏洞原理与组件根因\n\n")
+		fmt.Fprintf(b, "%s\n\n", nz(CleanTextForHumanReport(f.Summary), "_待补充漏洞成因、受影响接口及触发前提_"))
 		b.WriteString("### 二、最小无害复现步骤与验证证据（已自动脱敏）\n\n")
-		if strings.TrimSpace(f.Evidence) != "" {
-			b.WriteString(fencedBlock(f.Evidence) + "\n")
+		if proof := SelectChineseProof(f.Report, f.Evidence); proof != "" {
+			b.WriteString(proof + "\n\n")
 		}
-		b.WriteString(findingTrafficMarkdown(f, standalone))
-		if body := strings.TrimSpace(f.Report); body != "" {
-			b.WriteString("### 三、深度技术分析与代码级修复建议\n\n" + body + "\n\n")
-		}
-		b.WriteString("### 四、修复建议与合规边界声明\n\n")
-		b.WriteString("- **代码/补丁建议**：在受影响组件入口补齐鉴权拦截、参数化查询、规范化路径白名单或升级高危第三方依赖，并同步发布安全公告。\n")
-		b.WriteString("- **未主张范围**：本报告仅基于授权环境或本地开源源码复现验证，不包含未授权在线扫描或破坏性利用证据。\n")
+		b.WriteString(findingTrafficMarkdownZH(f, standalone))
+		b.WriteString("### 三、修复建议与合规声明\n\n")
+		b.WriteString("- **修复建议**：在受影响接口/组件入口补齐鉴权拦截、参数白名单校验、规范化路径检查或升级高危组件版本。\n")
+		b.WriteString("- **测试声明**：本报告仅基于授权环境最小无害验证，不包含批量导出或破坏性操作。\n")
 
 	default: // PlatformEnterprise
 		fmt.Fprintf(b, "【%s】%s（企业 SRC 报告）\n\n", sev, title)
 		b.WriteString("- **报告标准**：企业 SRC / 商业众测标准\n")
-		fmt.Fprintf(b, "- **漏洞类型**：%s · **建议定级**：%s\n", nz(f.VulnClass, "待归类"), sev)
+		fmt.Fprintf(b, "- **漏洞类型**：%s · **建议定级**：%s\n", MapEDUSRCCategory(f.VulnClass, title, f.Summary), sev)
 		fmt.Fprintf(b, "- **业务线 / 授权资产**：%s\n", nz(f.TaskDescription, "未填写"))
 		fmt.Fprintf(b, "- **发现时间**：%s · **导出时间**：%s · **绑定抓包数**：%d\n\n", reportTime(f.CreatedAt), reportTime(generatedAt), len(f.TrafficBindings))
 		if allWarns != "" {
 			b.WriteString(allWarns)
 		}
-		b.WriteString("### 1. 业务影响与 CIA 评估\n\n")
-		fmt.Fprintf(b, "%s\n\n", nz(f.Summary, "_待补充业务场景与机密性/完整性影响_"))
-		b.WriteString("### 2. 复现步骤与抓包证据（已自动脱敏）\n\n")
-		if strings.TrimSpace(f.Evidence) != "" {
-			b.WriteString(fencedBlock(f.Evidence) + "\n")
+		b.WriteString("### 一、漏洞简述与业务影响\n\n")
+		fmt.Fprintf(b, "%s\n\n", nz(CleanTextForHumanReport(f.Summary), "_待补充业务场景与实际安全影响_"))
+		b.WriteString("### 二、复现步骤与脱敏证据\n\n")
+		if proof := SelectChineseProof(f.Report, f.Evidence); proof != "" {
+			b.WriteString(proof + "\n\n")
 		}
-		b.WriteString(findingTrafficMarkdown(f, standalone))
-		if body := strings.TrimSpace(f.Report); body != "" {
-			b.WriteString("### 3. 深度技术分析与修复建议\n\n" + body + "\n\n")
-		}
-		b.WriteString("### 4. 未主张边界与测试合规声明\n\n")
-		b.WriteString("- 测试严格限定在授权资产清单内，未进行批量数据导出或破坏性操作；未验证影响不予主张。\n")
+		b.WriteString(findingTrafficMarkdownZH(f, standalone))
+		b.WriteString("### 三、修复建议与测试合规声明\n\n")
+		b.WriteString("- 请在服务端强制实施权限与归属校验，对外输出敏感数据时执行脱敏处理；测试严格限定在授权资产范围内。\n")
 	}
 }

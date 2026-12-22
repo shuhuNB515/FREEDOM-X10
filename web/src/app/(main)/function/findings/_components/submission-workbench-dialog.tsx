@@ -96,7 +96,22 @@ function sanitizeAndAuditPII(text: string): {
   return { cleaned, rawIdCount, rawPhoneCount, rawSecretCount };
 }
 
-/** Strips internal AI/tooling debug jargon so SRC reviewers read clean human prose. */
+/** Detects legacy English-only report text so Chinese SRC exports prefer Chinese evidence. */
+function isMostlyEnglishProse(text: string): boolean {
+  const stripped = text.replace(/https?:\/\/[^\s<>"'`)\]}]+/g, "");
+  let han = 0;
+  let latin = 0;
+  for (const ch of stripped) {
+    const code = ch.charCodeAt(0);
+    if (code >= 0x4e00 && code <= 0x9fff) han++;
+    else if ((code >= 65 && code <= 90) || (code >= 97 && code <= 122)) latin++;
+  }
+  const total = han + latin;
+  if (total < 40) return false;
+  return latin / total >= 0.75 && han < 25;
+}
+
+/** Strips internal AI/tooling debug jargon and stray English labels so SRC reviewers read clean Chinese. */
 function cleanForHumanReport(raw: string): string {
   return raw
     .replace(/\r\n/g, "\n")
@@ -107,8 +122,12 @@ function cleanForHumanReport(raw: string): string {
     .replace(/\b(?:UNAUTH_DATA_SIGNAL|CROSS_ACCOUNT_SIMILAR|ID_CARD_GATE_PASS|valid_id18=\d+|sample_masked=\[[^\]]*\])\b/g, "")
     .replace(/\bWebFetch\s*[:：]\s*/gi, "")
     .replace(/【(?:枚举|差集|命中|HTTP 证据|HTTP证据|探针|基线)】\s*/g, "")
+    .replace(/^Request\s*:/gim, "请求报文：")
+    .replace(/^Response\s*:/gim, "响应结果：")
+    .replace(/body \(decoded\) contains verbatim:/gi, "解码后的响应正文包含原文：")
+    .replace(/PoC（/g, "复现验证（")
     .replace(/并标记\s*/g, "")
-    .replace(/匿名 200\s*/g, "未登录访问返回 HTTP 200 ")
+    .replace(/匿名 200\s*/g, "未登录访问返回状态码 200 ")
     .split("\n")
     .filter((line) => {
       const t = line.trim();
@@ -117,6 +136,14 @@ function cleanForHumanReport(raw: string): string {
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+function selectChineseProof(reportText: string, evidenceText: string): string {
+  const cr = cleanForHumanReport(reportText);
+  const ce = cleanForHumanReport(evidenceText);
+  if (cr && !isMostlyEnglishProse(cr)) return cr;
+  if (ce) return ce;
+  return cr;
 }
 
 function resolvePlatform(choice: Platform, hay: string): Exclude<Platform, "auto"> {
@@ -401,7 +428,7 @@ function buildButianFields(params: {
     "",
     `2. 复现说明与影响：\n${cleanSummary || "（请补充复现步骤与影响说明）"}`,
     "",
-    "二、漏洞证明与 PoC（已自动脱敏）",
+    "二、漏洞证明与复现验证（已自动脱敏）",
     "",
     cleanProof || "（请补充脱敏请求/响应报文）",
     "",
@@ -535,10 +562,7 @@ export function SubmissionWorkbenchDialog({
     [finding],
   );
   const proofAudit = React.useMemo(
-    () =>
-      sanitizeAndAuditPII(
-        cleanForHumanReport(fullReport.trim() ? fullReport : evidenceText),
-      ),
+    () => sanitizeAndAuditPII(selectChineseProof(fullReport, evidenceText)),
     [evidenceText, fullReport],
   );
 

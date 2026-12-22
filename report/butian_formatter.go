@@ -135,10 +135,7 @@ func BuildButianFormFields(f *db.DBFinding) ButianFormFields {
 		briefNoURL = string([]rune(briefNoURL)[:220]) + "…"
 	}
 
-	cleanProof := CleanTextForHumanReport(f.Report)
-	if cleanProof == "" {
-		cleanProof = CleanTextForHumanReport(f.Evidence)
-	}
+	cleanProof := SelectChineseProof(f.Report, f.Evidence)
 
 	var detail strings.Builder
 	detail.WriteString("一、漏洞复现过程与影响范围\n\n")
@@ -148,14 +145,14 @@ func BuildButianFormFields(f *db.DBFinding) ButianFormFields {
 			fmt.Fprintf(&detail, "   - %s\n", u)
 		}
 	}
-	if cleanSummary != "" {
+	if cleanSummary != "" && !IsMostlyEnglishProse(cleanSummary) {
 		fmt.Fprintf(&detail, "\n2. 复现说明与影响：\n%s\n", cleanSummary)
 	}
-	detail.WriteString("\n二、漏洞证明与 PoC（已自动脱敏）\n\n")
+	detail.WriteString("\n二、漏洞证明与复现验证（已自动脱敏）\n\n")
 	if cleanProof != "" {
 		detail.WriteString(cleanProof + "\n\n")
 	}
-	if trafficMD := findingTrafficMarkdown(f, true); strings.TrimSpace(trafficMD) != "" {
+	if trafficMD := findingTrafficMarkdownZH(f, true); strings.TrimSpace(trafficMD) != "" {
 		detail.WriteString(trafficMD + "\n")
 	}
 	detail.WriteString("三、必传截图检查（补天要求本地上传，请勿直接复制粘贴）\n")

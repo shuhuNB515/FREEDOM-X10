@@ -258,6 +258,40 @@ func findingTrafficMarkdown(f *db.DBFinding, attachments bool) string {
 	return out.String()
 }
 
+// findingTrafficMarkdownZH renders bound traffic evidence headings and links in pure Simplified Chinese.
+func findingTrafficMarkdownZH(f *db.DBFinding, attachments bool) string {
+	if len(f.TrafficBindings) == 0 {
+		return ""
+	}
+	var out strings.Builder
+	if attachments {
+		out.WriteString("### 关联抓包证据\n\n")
+	} else {
+		out.WriteString("#### 关联抓包证据\n\n")
+	}
+	fmt.Fprintf(&out, "已绑定抓包：%d 条（证据版本 v%d）\n\n", len(f.TrafficBindings), f.EvidenceVersion)
+	for i, b := range f.TrafficBindings {
+		roleZH := b.Role
+		switch strings.ToLower(strings.TrimSpace(b.Role)) {
+		case "primary", "proof":
+			roleZH = "核心证据"
+		case "baseline":
+			roleZH = "基线对照"
+		case "retest":
+			roleZH = "复测记录"
+		}
+		fmt.Fprintf(&out, "%d. **抓包 #%d（%s）** — `%s %s`（状态码 %d）\n", i+1, b.ID, roleZH, b.Snapshot.Method, strings.ReplaceAll(b.Snapshot.URL, "`", "%60"), b.Snapshot.Status)
+		if b.Note != "" {
+			fmt.Fprintf(&out, "   %s\n", strings.ReplaceAll(b.Note, "\n", "\n   "))
+		}
+		if attachments {
+			fmt.Fprintf(&out, "   [请求报文](evidence/%d/%d/request.http) · [响应报文](evidence/%d/%d/response.http)\n", f.ID, b.ID, f.ID, b.ID)
+		}
+	}
+	out.WriteString("\n")
+	return out.String()
+}
+
 // fencedBlock wraps s in a Markdown code fence that is longer than any run of
 // backticks inside s, so evidence that itself contains a ``` line (a captured
 // response body, a README, a prompt) cannot close the block early and turn the

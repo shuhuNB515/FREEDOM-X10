@@ -49,3 +49,23 @@ func TestBuildEDUSRCFormFieldsCleansJargonAndMatchesRealForm(t *testing.T) {
 		}
 	}
 }
+
+func TestSelectChineseProofSkipsLegacyEnglishReport(t *testing.T) {
+	f := &db.DBFinding{
+		ID:        5,
+		Name:      "未授权文件枚举导致敏感信息泄露",
+		VulnClass: "sensitive_data_exposure",
+		Severity:  "medium",
+		Summary:   "目标系统未登录即可枚举历史附件并下载含学生身份信息的表格。",
+		Evidence:  "匿名访问 https://www.example.edu.cn/ueditor/php/upload/file/demo.xls 返回状态码 200，共检出 173 条有效记录。",
+		Report:    "# Unauthenticated Enumeration\n\n## Overview\n\nOn https://www.example.edu.cn the controller is reachable anonymously and returns full inventory with high impact and sensitive records.\n\n## Impact\n\nHigh severity disclosure of unmasked records.",
+		CreatedAt: time.Now(),
+	}
+	edu := BuildEDUSRCFormFields(f)
+	if strings.Contains(edu.ContentMarkdown, "## Overview") || strings.Contains(edu.ContentMarkdown, "reachable anonymously") {
+		t.Fatalf("expected legacy English report to be skipped in favor of Chinese evidence:\n%s", edu.ContentMarkdown)
+	}
+	if !strings.Contains(edu.ContentMarkdown, "返回状态码 200") {
+		t.Fatalf("expected Chinese evidence in EDUSRC content:\n%s", edu.ContentMarkdown)
+	}
+}
