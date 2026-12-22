@@ -114,11 +114,14 @@ FREEDOM_HOST_AUDIT_ROOT=/absolute/path/to/FREEDOM-X10/audit_targets
 # 1) 编译带嵌入式前端（-tags embedui）的后端二进制（按宿主机架构选择 linux/arm64 或 linux/amd64）
 bash ./build.sh --target linux/arm64
 
-# 2) 构建 FREEDOM-X10 本地服务镜像
+# 2) 构建 FREEDOM-X10 本地服务镜像与满血黑盒 Worker 沙箱镜像
 docker build -t artex:edusrc-local .
+docker build -f Dockerfile.worker.freedom \
+  --build-arg TOOL_SOURCE_IMAGE=artex:edusrc-local \
+  -t freedom-worker:v5 .
 
-# 3) 构建任务沙箱 Worker 与出口代理镜像（若使用 ghcr 预构建镜像可跳过或直接 pull）
-docker compose --profile build-only build artex-worker artex-egress-proxy
+# 3) 拉取或构建出口代理镜像（若使用 docker-compose.ghcr.yml 预构建镜像可直接 pull）
+docker compose -f docker-compose.ghcr.yml --profile build-only pull artex-egress-proxy
 ```
 
 ### 3. 启动服务

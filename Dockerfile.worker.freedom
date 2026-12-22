@@ -1,0 +1,93 @@
+# FREEDOM-X10 Full-Arsenal Black-Box Worker Image (v5)
+#
+# Extends the official isolated ARTEX worker sandbox (uid 10001, read-only rootfs,
+# artex-exec-wrap + Landlock + egress-proxy isolation) with the full black-box
+# authorized security assessment toolchain that previously lived only inside the
+# panel image:
+#   - ProjectDiscovery & Go binaries: subfinder, httpx, katana, nuclei, ffuf, dalfox
+#   - Full /opt/nuclei-templates & /opt/wordlists & /opt/sqlmap
+#   - Python black-box libraries: requests, httpx, beautifulsoup4, lxml, pyjwt,
+#     cryptography, pycryptodome, pyyaml, websocket-client, dnspython, arjun
+#   - Bundled /app/skills (including custom_skills/edusrc-single-school)
+#
+# Build locally (reuses local images, no heavy Go re-compilation):
+#   docker build -f Dockerfile.worker.freedom -t freedom-worker:v5 .
+#
+# Build using a customized panel image as the tool/skill source:
+#   docker build -f Dockerfile.worker.freedom \
+#     --build-arg TOOL_SOURCE_IMAGE=artex:edusrc-local \
+#     -t freedom-worker:v5 .
+
+ARG BASE_WORKER_IMAGE=ghcr.io/baarai/artex-worker:0.7.1
+ARG TOOL_SOURCE_IMAGE=ghcr.io/baarai/artex:0.7.1
+
+FROM ${TOOL_SOURCE_IMAGE} AS tool-source
+
+FROM ${BASE_WORKER_IMAGE}
+
+ARG APT_MIRROR=deb.debian.org
+ARG PIP_INDEX_URL=https://pypi.org/simple
+
+USER root
+
+# 1) Lightweight CLI helpers + Python black-box scripting libraries & arjun
+#    Installed BEFORE copying Go binaries so pip's httpx package cannot overwrite
+#    ProjectDiscovery's /usr/local/bin/httpx binary.
+RUN set -eux; \
+    if [ "${APT_MIRROR}" != "deb.debian.org" ]; then \
+      find /etc/apt -type f \( -name '*.list' -o -name '*.sources' \) -exec sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR}|g" {} +; \
+    fi; \
+    apt-get -o Acquire::Retries=5 -o Acquire::http::Pipeline-Depth=0 update; \
+    for attempt in 1 2 3; do \
+      apt-get -o Acquire::Retries=5 -o Acquire::http::Pipeline-Depth=0 install -y --no-install-recommends \
+        whois socat sqlite3 python3-pip \
+        python3-requests python3-bs4 python3-lxml python3-yaml \
+        python3-cryptography python3-jwt python3-dnspython python3-urllib3 && break; \
+      [ "$attempt" -lt 3 ] && sleep 2 || exit 1; \
+    done; \
+    pip3 install --no-cache-dir --break-system-packages \
+      --retries 5 --index-url "${PIP_INDEX_URL}" \
+      httpx pycryptodome websocket-client arjun; \
+    apt-get purge -y --auto-remove python3-pip; \
+    rm -rf /var/lib/apt/lists/* /root/.cache
+
+# 2) Static Go black-box binaries from the ARTEX panel toolchain
+COPY --from=tool-source /usr/local/bin/subfinder /usr/local/bin/subfinder
+COPY --from=tool-source /usr/local/bin/httpx     /usr/local/bin/httpx
+COPY --from=tool-source /usr/local/bin/katana    /usr/local/bin/katana
+COPY --from=tool-source /usr/local/bin/nuclei    /usr/local/bin/nuclei
+COPY --from=tool-source /usr/local/bin/ffuf      /usr/local/bin/ffuf
+COPY --from=tool-source /usr/local/bin/dalfox    /usr/local/bin/dalfox
+
+# 3) Nuclei templates (14,000+ YAML templates) & sqlmap
+COPY --from=tool-source /opt/nuclei-templates /opt/nuclei-templates
+COPY --from=tool-source /opt/sqlmap           /opt/sqlmap
+
+# 4) Wordlists & skills (accessible read-only under Landlock /opt and /app/skills)
+COPY wordlists/ /opt/wordlists/
+COPY --from=tool-source /app/skills /app/skills
+COPY custom_skills/ /app/skills/
+
+# 5) Executable sqlmap wrapper + quick worker tool inventory check
+RUN set -eux; \
+    printf '#!/bin/sh\nexec python3 /opt/sqlmap/sqlmap.py "$@"\n' > /usr/local/bin/sqlmap; \
+    printf '#!/bin/sh\nfor b in subfinder httpx katana nuclei ffuf dalfox sqlmap arjun nmap dig whois jq python3; do\n  if command -v "$b" >/dev/null 2>&1; then printf "OK  %%-10s %%s\\n" "$b" "$(command -v "$b")"; else printf "NO  %%s\\n" "$b"; fi\ndone\n' > /usr/local/bin/freedom-tools-check; \
+    chmod 0755 \
+      /usr/local/bin/subfinder /usr/local/bin/httpx /usr/local/bin/katana \
+      /usr/local/bin/nuclei /usr/local/bin/ffuf /usr/local/bin/dalfox \
+      /usr/local/bin/sqlmap /usr/local/bin/freedom-tools-check; \
+    chmod -R a+rX /opt/nuclei-templates /opt/sqlmap /opt/wordlists /app/skills; \
+    mkdir -p /usr/local/lib/artex-pycache && chmod 0777 /usr/local/lib/artex-pycache
+
+USER 10001:10001
+WORKDIR /workspace
+
+ENV HOME=/home/exec \
+    LANG=C.UTF-8 \
+    TERM=xterm \
+    WORDLISTS_DIR=/opt/wordlists \
+    FFUF_WORDLISTS_DIR=/opt/wordlists \
+    NUCLEI_TEMPLATES_PATH=/opt/nuclei-templates \
+    PYTHONPYCACHEPREFIX=/usr/local/lib/artex-pycache
+
+CMD ["sleep", "infinity"]

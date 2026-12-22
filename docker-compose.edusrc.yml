@@ -18,6 +18,7 @@ services:
 
   artex-runner:
     environment:
+      ARTEX_WORKER_IMAGE: ${ARTEX_WORKER_IMAGE:-freedom-worker:v5}
       ARTEX_WORKER_EXTRA_BIND_ROOTS: ${FREEDOM_HOST_AUDIT_ROOT:-./audit_targets}
       ARTEX_WORKER_EXTRA_BINDS: ${FREEDOM_HOST_AUDIT_ROOT:-./audit_targets}:/mnt/extra/audit_targets:ro
     volumes:
