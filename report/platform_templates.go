@@ -174,27 +174,26 @@ func writePlatformFindingBody(b *strings.Builder, f *db.DBFinding, p ReportPlatf
 		b.WriteString(edu.ContentMarkdown + "\n")
 
 	case PlatformButian:
-		fmt.Fprintf(b, "【%s】%s（补天标准报告）\n\n", sev, title)
-		b.WriteString("- **报告标准**：补天漏洞响应平台（事件型 / 通用型）\n")
-		fmt.Fprintf(b, "- **漏洞类别**：%s · **危害等级**：%s\n", nz(f.VulnClass, "Web 安全漏洞"), sev)
-		fmt.Fprintf(b, "- **厂商 / 单位及系统**：%s\n", nz(f.TaskDescription, "请填写准确厂商/单位全称"))
-		b.WriteString("- **漏洞属性**：事件型（若为通用产品缺陷，请补全产品名、版本号与受影响案例特征）\n")
-		fmt.Fprintf(b, "- **发现时间**：%s · **绑定抓包数**：%d\n\n", reportTime(f.CreatedAt), len(f.TrafficBindings))
+		bt := BuildButianFormFields(f)
+		fmt.Fprintf(b, "【%s】%s（补天标准报告）\n\n", bt.Severity, bt.Title)
+		b.WriteString("| 补天表单项 | 建议填写值 |\n| --- | --- |\n")
+		fmt.Fprintf(b, "| 厂商名称 | %s |\n", nz(bt.VendorName, "请填写准确企业/单位全称"))
+		fmt.Fprintf(b, "| 域名或ip | %s |\n", nz(bt.RootDomainOrIP, "请填写标准主域名或 IP"))
+		fmt.Fprintf(b, "| 漏洞类别 | %s |\n", bt.VulnCategory)
+		fmt.Fprintf(b, "| 漏洞标题 | %s |\n", bt.Title)
+		fmt.Fprintf(b, "| 漏洞类型 | %s / %s |\n", bt.EventType, bt.VulnSubType)
+		fmt.Fprintf(b, "| 漏洞权重 | %s |\n", bt.WeightHint)
+		fmt.Fprintf(b, "| 漏洞等级 | %s |\n", bt.Severity)
+		fmt.Fprintf(b, "| 所属行业建议 | %s |\n\n", bt.IndustryHint)
 		if allWarns != "" {
 			b.WriteString(allWarns)
 		}
-		b.WriteString("### 1. 漏洞简要描述与危害说明\n\n")
-		fmt.Fprintf(b, "%s\n\n", nz(f.Summary, "_待补充漏洞成因与实际危害_"))
-		b.WriteString("### 2. 复现过程与最小脱敏证明\n\n")
-		if strings.TrimSpace(f.Evidence) != "" {
-			b.WriteString(fencedBlock(f.Evidence) + "\n")
+		if len(bt.VulnURLs) > 0 {
+			b.WriteString("### 漏洞URL\n\n```text\n" + strings.Join(bt.VulnURLs, "\n") + "\n```\n\n")
 		}
-		b.WriteString(findingTrafficMarkdown(f, standalone))
-		if body := strings.TrimSpace(f.Report); body != "" {
-			b.WriteString("### 3. 详细报告\n\n" + body + "\n\n")
-		}
-		b.WriteString("### 4. 修复方案\n\n")
-		b.WriteString("- 请在服务端补齐严格鉴权、对象归属校验、参数白名单或升级受影响组件版本。\n")
+		b.WriteString("### 简要描述（不含漏洞URL）\n\n" + bt.BriefSummary + "\n\n")
+		b.WriteString("### 详细细节\n\n" + bt.DetailBody + "\n\n")
+		b.WriteString("### 修复方案\n\n" + bt.Remediation + "\n")
 
 	case PlatformCNVD:
 		fmt.Fprintf(b, "【%s】%s（CNVD 通用型/组件标准报告）\n\n", sev, title)
