@@ -12,10 +12,12 @@ import {
   DownloadIcon,
   FileCodeIcon,
   FingerprintIcon,
+  FlagIcon,
   FolderCodeIcon,
   GitBranchIcon,
   GitCompareArrowsIcon,
   LayersIcon,
+  NetworkIcon,
   RadarIcon,
   RefreshCwIcon,
   RocketIcon,
@@ -43,6 +45,7 @@ import { cn } from "@/lib/utils";
 
 type SurfaceResult = Awaited<ReturnType<typeof api.workbenchSurfaceScan>>;
 type BatchTriageResult = Awaited<ReturnType<typeof api.workbenchBatchTriage>>;
+type LabProbeResult = Awaited<ReturnType<typeof api.workbenchLabProbe>>;
 type ImportAPIsResult = Awaited<ReturnType<typeof api.workbenchImportAPIs>>;
 type AuthDiffResult = Awaited<ReturnType<typeof api.workbenchAuthDiff>>;
 type CodeAuditResult = Awaited<ReturnType<typeof api.workbenchCodeAudit>>;
@@ -125,7 +128,7 @@ function extractRegistrableRoot(raw: string): string {
 
 export default function FreedomWorkbenchPage() {
   const router = useRouter();
-  const [activeTab, setActiveTab] = React.useState<"surface" | "diff" | "batch" | "audit">("surface");
+  const [activeTab, setActiveTab] = React.useState<"surface" | "diff" | "batch" | "lab" | "audit">("surface");
 
   // ── Tab 1: Web Surface & Component Fingerprinting ──
   const [targetUrl, setTargetUrl] = React.useState("");
@@ -160,6 +163,17 @@ export default function FreedomWorkbenchPage() {
   const [selectedBatchUrls, setSelectedBatchUrls] = React.useState<Set<string>>(new Set());
   const [batchPlatform, setBatchPlatform] = React.useState<"auto" | "edusrc" | "enterprise" | "butian" | "cnvd">("auto");
   const [dispatchingBatch, setDispatchingBatch] = React.useState(false);
+
+  // ── Tab 4: Authorized Cyber-Range / CTF Lab Connectivity & Launch ──
+  const [labEntryUrl, setLabEntryUrl] = React.useState("");
+  const [labName, setLabName] = React.useState("");
+  const [labPreset, setLabPreset] = React.useState<"single_box" | "local_vulhub" | "ctf_web" | "multi_zone">("single_box");
+  const [labRawCidrs, setLabRawCidrs] = React.useState("");
+  const [labFlagHint, setLabFlagHint] = React.useState("");
+  const [labExtraNote, setLabExtraNote] = React.useState("");
+  const [probingLab, setProbingLab] = React.useState(false);
+  const [launchingLab, setLaunchingLab] = React.useState(false);
+  const [labProbe, setLabProbe] = React.useState<LabProbeResult | null>(null);
 
   // ── Tab 3: CNVD Generic White-Box Code Audit ──
   const [auditRoot, setAuditRoot] = React.useState("/mnt/extra/audit_targets");
@@ -580,7 +594,60 @@ export default function FreedomWorkbenchPage() {
     }
   }
 
-  // ── Handlers: Tab 4 (Optional White-Box Audit) ──
+  // ── Handlers: Tab 4 (Authorized Cyber-Range / CTF Lab) ──
+  async function runLabProbe(e: React.FormEvent) {
+    e.preventDefault();
+    if (!labEntryUrl.trim() || probingLab) return;
+    setProbingLab(true);
+    try {
+      const res = await api.workbenchLabProbe({
+        entry_url: labEntryUrl.trim(),
+        raw_cidrs: labRawCidrs.trim() || undefined,
+      });
+      setLabProbe(res);
+      if (res.tcp_reachable) {
+        toast.success(`靶场连通成功（${res.tcp_latency_ms}ms），已生成 ${res.allow_rules.length} 条沙箱白名单规则`);
+      } else {
+        toast.warning(res.error || "暂未连通目标端口，请按排查建议检查网络与监听地址");
+      }
+    } catch (err) {
+      toast.error(`靶场探测失败: ${(err as Error).message}`);
+    } finally {
+      setProbingLab(false);
+    }
+  }
+
+  async function launchLabTask() {
+    if (!labEntryUrl.trim() || launchingLab) return;
+    setLaunchingLab(true);
+    try {
+      const prep = await api.workbenchAutoPilotPrepareLab({
+        entry_url: labEntryUrl.trim(),
+        lab_name: labName.trim() || undefined,
+        range_preset: labPreset,
+        raw_cidrs: labRawCidrs.trim() || undefined,
+        flag_hint: labFlagHint.trim() || undefined,
+        extra_note: labExtraNote.trim() || undefined,
+      });
+      setLabProbe(prep.probe);
+      const created = await api.createTask({
+        name: prep.task_draft.name,
+        description: prep.task_draft.description,
+        goal: prep.task_draft.goal,
+        interceptRules: prep.task_draft.intercept_rules,
+        targetGate: prep.task_draft.target_gate,
+        coverageEnabled: prep.task_draft.coverage_enabled,
+      });
+      toast.success(`授权靶场演练任务已启动（已写入 ${prep.task_draft.intercept_rules.length} 条出口放行规则）`);
+      router.push(`/function/tasks/detail?id=${encodeURIComponent(created.id)}`);
+    } catch (err) {
+      toast.error(`启动靶场演练失败: ${(err as Error).message}`);
+    } finally {
+      setLaunchingLab(false);
+    }
+  }
+
+  // ── Handlers: Tab 5 (Optional White-Box Audit) ──
   async function cloneOpenSourceRepo(e: React.FormEvent) {
     e.preventDefault();
     if (!cloneRepoUrl.trim() || cloningRepo) return;
@@ -789,23 +856,27 @@ export default function FreedomWorkbenchPage() {
         </div>
       </div>
 
-      <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as "surface" | "diff" | "batch" | "audit")} className="space-y-4">
-        <TabsList className="grid w-full grid-cols-1 sm:grid-cols-4 h-auto gap-1 p-1">
+      <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as "surface" | "diff" | "batch" | "lab" | "audit")} className="space-y-4">
+        <TabsList className="grid w-full grid-cols-1 sm:grid-cols-5 h-auto gap-1 p-1">
           <TabsTrigger value="surface" className="gap-1.5 py-2 text-xs font-medium">
             <RadarIcon className="size-3.5 text-cyan-400" />
-            1. 单目标深度测绘 · JS/SourceMap
+            1. 单目标深度测绘
           </TabsTrigger>
           <TabsTrigger value="diff" className="gap-1.5 py-2 text-xs font-medium">
             <GitCompareArrowsIcon className="size-3.5 text-violet-400" />
-            2. HAR/Swagger 导入 &amp; 越权差分
+            2. HAR/Swagger 越权
           </TabsTrigger>
           <TabsTrigger value="batch" className="gap-1.5 py-2 text-xs font-medium">
             <LayersIcon className="size-3.5 text-amber-400" />
-            3. 批量黑盒资产筛选 &amp; 建队
+            3. 批量黑盒筛选
+          </TabsTrigger>
+          <TabsTrigger value="lab" className="gap-1.5 py-2 text-xs font-medium">
+            <FlagIcon className="size-3.5 text-rose-400" />
+            4. 授权靶场 / CTF
           </TabsTrigger>
           <TabsTrigger value="audit" className="gap-1.5 py-2 text-xs font-medium text-muted-foreground">
             <Code2Icon className="size-3.5 text-emerald-400" />
-            4. 源码审计（可选）
+            5. 源码审计（可选）
           </TabsTrigger>
         </TabsList>
 
@@ -1633,7 +1704,201 @@ export default function FreedomWorkbenchPage() {
           )}
         </TabsContent>
 
-        {/* ===================== TAB 4: OPTIONAL WHITE-BOX CODE AUDIT ===================== */}
+        {/* ===================== TAB 4: AUTHORIZED CYBER-RANGE / CTF LAB CONNECTIVITY ===================== */}
+        <TabsContent value="lab" className="space-y-4">
+          <Card className="border-rose-500/35">
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2 text-sm">
+                <FlagIcon className="size-4 text-rose-400" />
+                授权靶场 / CTF 私有网段接入与端到端演练台
+              </CardTitle>
+              <CardDescription className="text-xs">
+                专为本地 Vulhub / DVWA、虚拟机或 OpenVPN/WireGuard 隔离靶场设计：自动检测容器连通性、生成沙箱出口代理所需的私有 IP/CIDR 白名单（默认开放 <code className="font-mono">host.docker.internal</code> 宿主机网桥，仍严格禁止 127.0.0.1 / 云元数据 / 政军域），并按靶场演练模式启动任务。
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <form onSubmit={runLabProbe} className="space-y-3">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                  <div className="space-y-1 sm:col-span-2">
+                    <Label htmlFor="wb-lab-url" className="text-xs">靶场入口地址（URL 或 IP:端口）*</Label>
+                    <Input
+                      id="wb-lab-url"
+                      value={labEntryUrl}
+                      onChange={(e) => setLabEntryUrl(e.target.value)}
+                      placeholder="例如：http://host.docker.internal:8080 或 http://10.10.11.20"
+                      className="font-mono text-xs"
+                      disabled={probingLab || launchingLab}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="wb-lab-preset" className="text-xs">靶场演练模式</Label>
+                    <select
+                      id="wb-lab-preset"
+                      value={labPreset}
+                      onChange={(e) => setLabPreset(e.target.value as typeof labPreset)}
+                      disabled={probingLab || launchingLab}
+                      className="h-9 w-full rounded border border-input bg-background px-2.5 text-xs"
+                    >
+                      <option value="single_box">单靶机综合演练</option>
+                      <option value="local_vulhub">本地 Vulhub / DVWA 靶场</option>
+                      <option value="ctf_web">CTF Web 挑战</option>
+                      <option value="multi_zone">隔离多网段授权靶场</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <Label htmlFor="wb-lab-cidrs" className="text-xs">额外授权隔离网段 CIDR（可选，掩码 /16～/32）</Label>
+                    <Input
+                      id="wb-lab-cidrs"
+                      value={labRawCidrs}
+                      onChange={(e) => setLabRawCidrs(e.target.value)}
+                      placeholder="例如：10.10.11.0/24, 192.168.56.0/24, 172.18.0.0/24"
+                      className="font-mono text-xs"
+                      disabled={probingLab || launchingLab}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="wb-lab-name" className="text-xs">靶场名称（可选）</Label>
+                    <Input
+                      id="wb-lab-name"
+                      value={labName}
+                      onChange={(e) => setLabName(e.target.value)}
+                      placeholder="例如：Vulhub-Spring / HTB-Editorial / 本地演练环境"
+                      className="text-xs"
+                      disabled={probingLab || launchingLab}
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <Label htmlFor="wb-lab-flag" className="text-xs">演练目标 / Flag 格式说明（可选）</Label>
+                    <Input
+                      id="wb-lab-flag"
+                      value={labFlagHint}
+                      onChange={(e) => setLabFlagHint(e.target.value)}
+                      placeholder="例如：获取 flag{...} / 验证 Web 入口权限缺陷并输出完整复现笔记"
+                      className="text-xs"
+                      disabled={probingLab || launchingLab}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="wb-lab-note" className="text-xs">补充说明（可选，如靶场测试账号或已知提示）</Label>
+                    <Input
+                      id="wb-lab-note"
+                      value={labExtraNote}
+                      onChange={(e) => setLabExtraNote(e.target.value)}
+                      placeholder="例如：已知普通用户 demo/demo123，或重点排查 8080/9000 端口"
+                      className="text-xs"
+                      disabled={probingLab || launchingLab}
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span className="text-[11px] text-muted-foreground">
+                    提示：若需给特定靶机域名绑静态解析（如 <code className="font-mono">target.htb:10.10.11.20</code>），可在本地 <code className="font-mono">.env</code> 配置 <code className="font-mono">ARTEX_TASK_EXTRA_HOSTS</code>
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Button type="submit" variant="outline" disabled={probingLab || launchingLab || !labEntryUrl.trim()} className="gap-1.5 text-xs">
+                      {probingLab ? <Spinner data-icon="inline-start" /> : <NetworkIcon className="size-3.5 text-amber-400" />}
+                      {probingLab ? "探测连通性中…" : "1. 检测连通性与放行规则"}
+                    </Button>
+                    <Button
+                      type="button"
+                      onClick={() => void launchLabTask()}
+                      disabled={launchingLab || !labEntryUrl.trim()}
+                      className="gap-1.5 bg-rose-500 text-white hover:bg-rose-400 text-xs"
+                    >
+                      {launchingLab ? <Spinner data-icon="inline-start" /> : <RocketIcon className="size-3.5" />}
+                      {launchingLab ? "创建靶场任务中…" : "2. 一键启动靶场演练"}
+                    </Button>
+                  </div>
+                </div>
+              </form>
+
+              {labProbe && (
+                <div className="space-y-3 rounded border border-border/70 bg-background/50 p-3 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge
+                      variant="outline"
+                      className={cn(
+                        "font-mono text-[10px]",
+                        labProbe.tcp_reachable
+                          ? "border-emerald-400/60 bg-emerald-500/15 text-emerald-200"
+                          : "border-rose-400/60 bg-rose-500/15 text-rose-200",
+                      )}
+                    >
+                      {labProbe.tcp_reachable ? `TCP 已连通 · ${labProbe.tcp_latency_ms}ms` : "TCP 未连通"}
+                    </Badge>
+                    {labProbe.http_status ? (
+                      <Badge variant="outline" className="font-mono text-[10px] text-cyan-200 border-cyan-500/40">
+                        HTTP {labProbe.http_status}
+                      </Badge>
+                    ) : null}
+                    <span className="font-mono text-foreground">{labProbe.normalized_url}</span>
+                    {labProbe.http_title && <span className="text-muted-foreground">· {labProbe.http_title}</span>}
+                  </div>
+
+                  {labProbe.resolved_ips.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] text-muted-foreground">解析 IP：</span>
+                      {labProbe.resolved_ips.map((ip) => (
+                        <Badge key={ip} variant="outline" className="font-mono text-[10px]">
+                          {ip}
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
+
+                  {labProbe.allow_rules.length > 0 && (
+                    <div className="space-y-1">
+                      <div className="text-[11px] font-medium text-emerald-300">
+                        将自动注入 artex-egress-proxy 的沙箱白名单规则（{labProbe.allow_rules.length} 条）：
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {labProbe.allow_rules.map((r) => (
+                          <Badge key={`${r.kind}:${r.pattern}`} variant="outline" className="border-emerald-500/40 bg-emerald-500/10 font-mono text-[10px] text-emerald-200">
+                            allow {r.kind}: {r.pattern}
+                          </Badge>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {(labProbe.fingerprints?.length ?? 0) > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] text-muted-foreground">入口指纹：</span>
+                      {labProbe.fingerprints?.map((fp) => (
+                        <Badge key={fp.product} variant="outline" className="border-cyan-500/40 bg-cyan-500/10 text-[10px] text-cyan-200">
+                          {fp.product}
+                        </Badge>
+                      ))}
+                      {(labProbe.nuclei_tags ?? []).map((t) => (
+                        <Badge key={t} variant="outline" className="font-mono text-[10px] text-amber-200 border-amber-500/40">
+                          #{t}
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
+
+                  {labProbe.error && <div className="text-rose-300">{labProbe.error}</div>}
+                  {(labProbe.rejected_cidrs?.length ?? 0) > 0 && (
+                    <div className="text-rose-300">已拒绝不合规网段：{labProbe.rejected_cidrs?.join("；")}</div>
+                  )}
+                  {(labProbe.hints?.length ?? 0) > 0 && (
+                    <div className="space-y-0.5 text-[11px] text-amber-200/90">
+                      {labProbe.hints?.map((h, idx) => (
+                        <div key={idx}>• {h}</div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* ===================== TAB 5: OPTIONAL WHITE-BOX CODE AUDIT ===================== */}
         <TabsContent value="audit" className="space-y-4">
           <Card>
             <CardHeader className="pb-3">

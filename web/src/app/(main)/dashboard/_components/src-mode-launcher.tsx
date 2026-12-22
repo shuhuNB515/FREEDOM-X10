@@ -10,10 +10,12 @@ import {
   Building2Icon,
   CpuIcon,
   FileCheck2Icon,
+  FlagIcon,
   GlobeIcon,
   GraduationCapIcon,
   KeyRoundIcon,
   LayersIcon,
+  NetworkIcon,
   RadarIcon,
   RocketIcon,
   ShieldAlertIcon,
@@ -221,11 +223,17 @@ export function SrcModeLauncher({ trafficCaptureOn }: { trafficCaptureOn?: boole
   const [credBPass, setCredBPass] = React.useState("");
   const [submitting, setSubmitting] = React.useState(false);
 
-  // ── 1-Click Auto-Pilot State (100% Pure Black-Box: Single Target & Multi-Target Queue) ──
-  const [autoMode, setAutoMode] = React.useState<"single" | "batch">("single");
+  // ── 1-Click Auto-Pilot State (Pure Black-Box: Single Target / Multi-Target Queue / Authorized Lab Range) ──
+  const [autoMode, setAutoMode] = React.useState<"single" | "batch" | "lab">("single");
   const [autoTarget, setAutoTarget] = React.useState("");
   const [autoPlatform, setAutoPlatform] = React.useState<ReportPlatformChoice>("auto");
   const [batchTargetsText, setBatchTargetsText] = React.useState("");
+  const [labEntryUrl, setLabEntryUrl] = React.useState("");
+  const [labCidrs, setLabCidrs] = React.useState("");
+  const [labPreset, setLabPreset] = React.useState<"single_box" | "local_vulhub" | "ctf_web" | "multi_zone">("single_box");
+  const [labFlagHint, setLabFlagHint] = React.useState("");
+  const [labProbeData, setLabProbeData] = React.useState<Awaited<ReturnType<typeof api.workbenchLabProbe>> | null>(null);
+  const [probingLab, setProbingLab] = React.useState(false);
   const [autoStage, setAutoStage] = React.useState<string>("");
 
   React.useEffect(() => {
@@ -331,6 +339,61 @@ export function SrcModeLauncher({ trafficCaptureOn }: { trafficCaptureOn?: boole
       } else {
         toast.error("未能创建任何任务，请检查目标格式或是否命中敏感域名拦截");
       }
+    } finally {
+      setAutoStage("");
+    }
+  }
+
+  async function handleLabProbe() {
+    if (probingLab || !labEntryUrl.trim()) return;
+    setProbingLab(true);
+    try {
+      const res = await api.workbenchLabProbe({
+        entry_url: labEntryUrl.trim(),
+        raw_cidrs: labCidrs.trim() || undefined,
+      });
+      setLabProbeData(res);
+      if (res.tcp_reachable) {
+        toast.success(`靶场连通成功（${res.tcp_latency_ms}ms${res.http_status ? ` · HTTP ${res.http_status}` : ""}），已生成 ${res.allow_rules.length} 条沙箱白名单规则`);
+      } else {
+        toast.warning(res.error || "暂未连通靶场端口，请查看下方排查提示");
+      }
+    } catch (err) {
+      toast.error(`靶场探测失败：${(err as Error).message}`);
+    } finally {
+      setProbingLab(false);
+    }
+  }
+
+  async function handleAutoPilotLab(e: React.FormEvent) {
+    e.preventDefault();
+    if (autoStage) return;
+    if (!labEntryUrl.trim()) {
+      toast.error("请输入授权靶场入口 URL 或 IP:端口（例如 http://host.docker.internal:8080 或 http://10.10.11.20）");
+      return;
+    }
+    setAutoStage("① 正在检测靶场连通性并生成沙箱私有 IP/CIDR 出口放行白名单…");
+    try {
+      const prep = await api.workbenchAutoPilotPrepareLab({
+        entry_url: labEntryUrl.trim(),
+        range_preset: labPreset,
+        raw_cidrs: labCidrs.trim() || undefined,
+        flag_hint: labFlagHint.trim() || undefined,
+      });
+      setLabProbeData(prep.probe);
+      setAutoStage(`② 已生成 ${prep.task_draft.intercept_rules.length} 条靶场放行规则，正在拉起 freedom-worker:v5 靶场演练任务…`);
+      const created = await api.createTask({
+        name: prep.task_draft.name,
+        description: prep.task_draft.description,
+        goal: prep.task_draft.goal,
+        interceptRules: prep.task_draft.intercept_rules,
+        targetGate: prep.task_draft.target_gate,
+        coverageEnabled: prep.task_draft.coverage_enabled,
+      });
+      toast.success(`靶场演练任务已启动（已放行 ${prep.task_draft.intercept_rules.length} 条 IP/CIDR 规则）`);
+      router.push(`/function/tasks/detail?id=${encodeURIComponent(created.id)}`);
+    } catch (err) {
+      toast.error(`靶场启动失败：${(err as Error).message}`);
     } finally {
       setAutoStage("");
     }
@@ -549,7 +612,18 @@ export function SrcModeLauncher({ trafficCaptureOn }: { trafficCaptureOn?: boole
                   )}
                 >
                   <LayersIcon className="size-3" />
-                  多目标批量黑盒队列
+                  多目标批量队列
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAutoMode("lab")}
+                  className={cn(
+                    "flex items-center gap-1 rounded px-2.5 py-1 font-medium transition-colors",
+                    autoMode === "lab" ? "bg-amber-500/25 text-amber-200" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <FlagIcon className="size-3" />
+                  授权靶场 / CTF
                 </button>
               </div>
             </div>
@@ -589,7 +663,7 @@ export function SrcModeLauncher({ trafficCaptureOn }: { trafficCaptureOn?: boole
                 {autoForbidden && <p className="text-xs font-medium text-destructive">{autoForbidden}</p>}
                 {autoStage && <p className="font-mono text-xs text-cyan-300 animate-pulse">{autoStage}</p>}
               </form>
-            ) : (
+            ) : autoMode === "batch" ? (
               <form onSubmit={handleAutoPilotBatch} className="space-y-2">
                 <Textarea
                   rows={3}
@@ -628,6 +702,100 @@ export function SrcModeLauncher({ trafficCaptureOn }: { trafficCaptureOn?: boole
                   </Button>
                 </div>
                 {autoStage && <p className="font-mono text-xs text-violet-300 animate-pulse">{autoStage}</p>}
+              </form>
+            ) : (
+              <form onSubmit={handleAutoPilotLab} className="space-y-2">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <Input
+                    value={labEntryUrl}
+                    onChange={(e) => setLabEntryUrl(e.target.value)}
+                    placeholder="靶场入口（如 http://host.docker.internal:8080 或 http://10.10.11.20）"
+                    className="sm:col-span-2 font-mono text-xs"
+                    disabled={Boolean(autoStage)}
+                  />
+                  <select
+                    value={labPreset}
+                    onChange={(e) => setLabPreset(e.target.value as typeof labPreset)}
+                    disabled={Boolean(autoStage)}
+                    className="h-9 rounded border border-input bg-background px-2.5 text-xs"
+                  >
+                    <option value="single_box">单靶机综合演练</option>
+                    <option value="local_vulhub">本地 Vulhub / DVWA 靶场</option>
+                    <option value="ctf_web">CTF Web 挑战</option>
+                    <option value="multi_zone">隔离多网段授权靶场</option>
+                  </select>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <Input
+                    value={labCidrs}
+                    onChange={(e) => setLabCidrs(e.target.value)}
+                    placeholder="授权靶场私有网段 CIDR（可选，如 10.10.11.0/24, 192.168.56.0/24）"
+                    className="h-8 font-mono text-xs"
+                    disabled={Boolean(autoStage)}
+                  />
+                  <Input
+                    value={labFlagHint}
+                    onChange={(e) => setLabFlagHint(e.target.value)}
+                    placeholder="演练目标 / Flag 格式提示（可选，如 flag{...} / user.txt）"
+                    className="h-8 font-mono text-xs"
+                    disabled={Boolean(autoStage)}
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] text-muted-foreground">
+                    自动注入沙箱私有 IP/CIDR 出口白名单，跳过 SRC 公开报告门槛（禁止环回 127.0.0.1 / 云元数据 / 政军域）
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void handleLabProbe()}
+                      disabled={probingLab || Boolean(autoStage) || !labEntryUrl.trim()}
+                      className="h-8 gap-1.5 text-xs"
+                    >
+                      {probingLab ? <Spinner data-icon="inline-start" /> : <NetworkIcon className="size-3.5 text-amber-400" />}
+                      连通性自检
+                    </Button>
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={Boolean(autoStage) || !labEntryUrl.trim()}
+                      className="font-pixel h-8 gap-1.5 bg-amber-500 text-slate-950 hover:bg-amber-400"
+                    >
+                      {autoStage ? <Spinner data-icon="inline-start" /> : <FlagIcon className="size-3.5" />}
+                      {autoStage ? "准备靶场中…" : "一键启动靶场演练"}
+                    </Button>
+                  </div>
+                </div>
+                {autoStage && <p className="font-mono text-xs text-amber-300 animate-pulse">{autoStage}</p>}
+                {labProbeData && (
+                  <div className="rounded border border-amber-500/35 bg-amber-950/20 p-2 text-[11px] space-y-1">
+                    <div className="flex flex-wrap items-center gap-2 font-mono">
+                      <Badge
+                        variant="outline"
+                        className={cn(
+                          "text-[10px]",
+                          labProbeData.tcp_reachable
+                            ? "border-emerald-400/60 bg-emerald-500/15 text-emerald-200"
+                            : "border-rose-400/60 bg-rose-500/15 text-rose-200",
+                        )}
+                      >
+                        {labProbeData.tcp_reachable ? `已连通 ${labProbeData.tcp_latency_ms}ms` : "暂未连通"}
+                      </Badge>
+                      {labProbeData.http_status ? <span>HTTP {labProbeData.http_status}</span> : null}
+                      {labProbeData.http_title ? <span className="truncate text-foreground">{labProbeData.http_title}</span> : null}
+                      <span className="text-amber-300">放行规则 {labProbeData.allow_rules.length} 条</span>
+                    </div>
+                    {labProbeData.error && <div className="text-rose-300">{labProbeData.error}</div>}
+                    {(labProbeData.rejected_cidrs?.length ?? 0) > 0 && (
+                      <div className="text-rose-300">已拒绝网段：{labProbeData.rejected_cidrs?.join("；")}</div>
+                    )}
+                    {(labProbeData.hints?.length ?? 0) > 0 && (
+                      <div className="text-muted-foreground">{labProbeData.hints?.join(" ")}</div>
+                    )}
+                  </div>
+                )}
               </form>
             )}
           </div>

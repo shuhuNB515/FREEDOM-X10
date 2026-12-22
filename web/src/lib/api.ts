@@ -971,6 +971,60 @@ export const api = {
       }>;
     }>("/workbench/batch-triage", input),
 
+  workbenchLabProbe: (input: {
+    entry_url: string;
+    lab_cidrs?: string[];
+    raw_cidrs?: string;
+  }) =>
+    post<{
+      normalized_url: string;
+      host: string;
+      port: string;
+      resolved_ips: string[];
+      valid_cidrs: string[];
+      rejected_cidrs?: string[];
+      tcp_reachable: boolean;
+      tcp_latency_ms: number;
+      http_status?: number;
+      http_title?: string;
+      server?: string;
+      fingerprints?: Array<{
+        product: string;
+        category: string;
+        version_hint?: string;
+        evidence: string;
+        generic_candidate: boolean;
+        nuclei_tags?: string[];
+      }>;
+      nuclei_tags?: string[];
+      allow_rules: Array<AssetInterceptRuleInput>;
+      hints?: string[];
+      error?: string;
+    }>("/workbench/lab-probe", input),
+
+  workbenchAutoPilotPrepareLab: (input: {
+    entry_url: string;
+    lab_name?: string;
+    range_preset?: "single_box" | "local_vulhub" | "ctf_web" | "multi_zone";
+    lab_cidrs?: string[];
+    raw_cidrs?: string;
+    flag_hint?: string;
+    extra_note?: string;
+  }) =>
+    post<{
+      probe: Awaited<ReturnType<typeof api.workbenchLabProbe>>;
+      task_draft: {
+        name: string;
+        description: string;
+        goal: string;
+        platform: string;
+        root_domain?: string;
+        intercept_rules: Array<AssetInterceptRuleInput>;
+        target_gate: boolean;
+        coverage_enabled: boolean;
+      };
+    }>("/workbench/autopilot/prepare-lab", input),
+
   workbenchImportAPIs: (input: {
     content?: string;
     swagger_url?: string;
