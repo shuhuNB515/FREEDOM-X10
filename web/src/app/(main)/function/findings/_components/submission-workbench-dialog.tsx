@@ -342,6 +342,99 @@ function buildEDUSRCContentMarkdown(params: {
   ].join("\n");
 }
 
+function extractRootDomainFromUrl(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.toLowerCase().replace(/\.+$/, "");
+    if (!host || /^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return host;
+    const parts = host.split(".");
+    if (parts.length <= 2) return host;
+    const twoLevel = new Set(["edu.cn", "com.cn", "org.cn", "net.cn", "ac.cn", "edu.hk", "com.hk", "co.uk", "ac.uk", "co.jp"]);
+    const lastTwo = `${parts[parts.length - 2]}.${parts[parts.length - 1]}`;
+    return twoLevel.has(lastTwo) && parts.length >= 3 ? `${parts[parts.length - 3]}.${lastTwo}` : lastTwo;
+  } catch {
+    return "";
+  }
+}
+
+function stripURLsForButianBrief(raw: string): string {
+  return raw
+    .replace(/https?:\/\/[^\s<>"'`)\]}，。；、）]+/g, "目标系统")
+    .replace(/(?:^|[\s(（:：])(\/[a-zA-Z0-9._-]+(?:\/[a-zA-Z0-9._~:/?#[\]@!$&'*+,;=%-]+)+)/gm, " 相关接口")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function inferButianIndustry(hay: string): string {
+  const low = hay.toLowerCase();
+  if (/(\.edu\.cn|\.edu|大学|学院|高校|教务|中学)/.test(low)) return "教育/科研";
+  if (/(医院|医疗|医药|健康|卫健)/.test(low)) return "医疗卫生";
+  if (/(银行|证券|保险|金融|支付|基金)/.test(low)) return "金融行业";
+  if (/(电商|商城|零售|物流|快递)/.test(low)) return "互联网/电子商务";
+  if (/(能源|电力|燃气|水务|石油)/.test(low)) return "能源/制造";
+  return "请结合 ICP 备案 / 企查查选择所属行业与地区";
+}
+
+function buildButianFields(params: {
+  unitName: string;
+  rootDomain: string;
+  category: string;
+  cleanSummary: string;
+  cleanProof: string;
+  urls: string[];
+}) {
+  const { unitName, rootDomain, category, cleanSummary, cleanProof, urls } = params;
+  const cleanSub = category.replace(/漏洞$/, "");
+  const titlePrefix = unitName || (rootDomain ? `${rootDomain} 所属单位` : "某单位");
+  const title = `${titlePrefix}存在${cleanSub}漏洞`;
+
+  let brief = stripURLsForButianBrief(cleanSummary);
+  if (!brief || brief.length < 12) {
+    brief = `目标单位的业务系统存在${category}安全风险，攻击者在满足前置条件时可读取未授权敏感信息或越权访问业务数据，对单位数据安全与业务正常运行造成实际影响。`;
+  }
+  if (brief.length > 220) brief = `${brief.slice(0, 220)}…`;
+
+  const detail = [
+    "一、漏洞复现过程与影响范围",
+    "",
+    urls.length > 0 ? `1. 受影响漏洞链接：\n${urls.map((u) => `   - ${u}`).join("\n")}` : "1. 受影响漏洞链接：（请补充）",
+    "",
+    `2. 复现说明与影响：\n${cleanSummary || "（请补充复现步骤与影响说明）"}`,
+    "",
+    "二、漏洞证明与 PoC（已自动脱敏）",
+    "",
+    cleanProof || "（请补充脱敏请求/响应报文）",
+    "",
+    "三、补天必传截图检查（请本地上传，勿直接复制粘贴）",
+    "1. [请本地上传] 漏洞完整复现过程与脱敏结果截图",
+    "2. [请本地上传] 厂商归属证明截图（ICP 备案 / 页脚版权 / 企查查 / 爱站权重截图）",
+  ].join("\n");
+
+  const remediation =
+    category === "敏感信息泄露" || category === "未授权访问"
+      ? [
+          "1. 在服务端对受影响接口或文件管理入口增加强制身份认证与权限校验，关闭非必要的匿名列举及直接下载功能。",
+          "2. 清理或脱敏处理已暴露的历史敏感文件与用户个人信息。",
+          "3. 排查同主域下其他业务系统是否存在同类未授权访问隐患。",
+        ].join("\n")
+      : category === "越权访问"
+        ? [
+            "1. 在服务端查询、修改及导出接口强制校验当前登录账号与目标对象的归属关系，禁止仅凭前端传入 ID 返回他人数据。",
+            "2. 对接口返回字段做最小化处理并脱敏展示敏感信息。",
+          ].join("\n")
+        : category === "SQL注入"
+          ? [
+              "1. 将拼接 SQL 的查询统一改为参数化预编译查询（PreparedStatement / ORM 绑定参数）。",
+              "2. 对动态排序字段等参数实行严格白名单校验并遵循数据库最小权限原则。",
+            ].join("\n")
+          : [
+              "1. 在服务端补齐严格的访问控制、权限校验与输入参数白名单验证。",
+              "2. 升级受影响组件至官方安全版本并排查同站点同类接口。",
+            ].join("\n");
+
+  return { title, brief, detail, remediation };
+}
+
 function platformRemediation(p: Exclude<Platform, "auto">): string {
   if (p === "cnvd") {
     return [
@@ -385,6 +478,20 @@ export function SubmissionWorkbenchDialog({
   const [eduRequiresAuth, setEduRequiresAuth] = React.useState<"否" | "是">("否");
   const [eduUrlsText, setEduUrlsText] = React.useState<string>("");
   const [eduContentText, setEduContentText] = React.useState<string>("");
+
+  // Editable 1:1 Butian (补天) form fields
+  const [btVendorName, setBtVendorName] = React.useState<string>("");
+  const [btRootDomain, setBtRootDomain] = React.useState<string>("");
+  const [btVulnClass, setBtVulnClass] = React.useState<string>("Web漏洞");
+  const [btTitle, setBtTitle] = React.useState<string>("");
+  const [btEventType, setBtEventType] = React.useState<string>("事件型");
+  const [btSubType, setBtSubType] = React.useState<string>("敏感信息泄露");
+  const [btWeight, setBtWeight] = React.useState<string>("权重≥1");
+  const [btSeverity, setBtSeverity] = React.useState<string>("中危");
+  const [btBrief, setBtBrief] = React.useState<string>("");
+  const [btDetail, setBtDetail] = React.useState<string>("");
+  const [btRemediation, setBtRemediation] = React.useState<string>("");
+  const [btIndustryHint, setBtIndustryHint] = React.useState<string>("");
 
   React.useEffect(() => {
     if (!open || !finding) return;
@@ -470,9 +577,12 @@ export function SubmissionWorkbenchDialog({
       finding.task_description ?? "",
     ]);
 
+    const unit = inferUnitName([finding.task_description ?? "", finding.name ?? "", finding.summary ?? ""]);
+    const rootDomain = urls.length > 0 ? extractRootDomainFromUrl(urls[0]) : "";
+
     setEduCategory(cat);
     setEduSeverity(sevCheck.suggestedSev);
-    setEduUnit(inferUnitName([finding.task_description ?? "", finding.name ?? "", finding.summary ?? ""]));
+    setEduUnit(unit);
     setEduVendor(inferEDUSRCVendor(combined));
     setEduNetSeg(/(仅校园网|校园内网|需连接校园网)/.test(low) ? "校园网" : "互联网");
     setEduRequiresAuth(reqAuth);
@@ -487,6 +597,27 @@ export function SubmissionWorkbenchDialog({
         cleanProof: proofAudit.cleaned,
       }),
     );
+
+    const bt = buildButianFields({
+      unitName: unit,
+      rootDomain,
+      category: cat,
+      cleanSummary: summaryAudit.cleaned,
+      cleanProof: proofAudit.cleaned,
+      urls,
+    });
+    setBtVendorName(unit);
+    setBtRootDomain(rootDomain);
+    setBtVulnClass("Web漏洞");
+    setBtTitle(bt.title);
+    setBtEventType(/(通用型|通杀组件)/.test(low) ? "通用型" : "事件型");
+    setBtSubType(cat);
+    setBtWeight(rootDomain.endsWith(".edu.cn") || rootDomain.endsWith(".edu") ? "权重≥1" : "请以爱站实测为准（权重≥1 或 0）");
+    setBtSeverity(sevCheck.suggestedSev);
+    setBtBrief(bt.brief);
+    setBtDetail(bt.detail);
+    setBtRemediation(bt.remediation);
+    setBtIndustryHint(inferButianIndustry(`${finding.task_description ?? ""} ${finding.name ?? ""} ${rootDomain}`));
   }, [finding, loading, evidenceText, fullReport, sevCheck.suggestedSev, summaryAudit.cleaned, proofAudit.cleaned]);
 
   const platformTag =
@@ -528,12 +659,18 @@ export function SubmissionWorkbenchDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
             <ClipboardCheckIcon className="size-4 text-emerald-400" />
-            {resolved === "edusrc" ? "EDUSRC 1:1 表单对照生成台" : `${platformTag} 交洞终稿体检 & 分栏复制`}
+            {resolved === "edusrc"
+              ? "EDUSRC 1:1 表单对照生成台"
+              : resolved === "butian"
+                ? "补天平台 1:1 表单对照生成台"
+                : `${platformTag} 交洞终稿体检 & 分栏复制`}
           </DialogTitle>
           <DialogDescription className="text-xs">
             {resolved === "edusrc"
               ? "严格对齐教育漏洞报告平台（EDUSRC）真实提交表单字段：已自动清洗 AI 内部工具术语、脱敏身份证/手机号并抽取 RFC 1738 漏洞 URL，直接照填或一键复制即可提交。"
-              : "自动清洗内部机器日志、执行身份证/手机号/Token 脱敏体检与国内 SRC 定级复核，按平台分栏一键复制提交。"}
+              : resolved === "butian"
+                ? "严格对齐补天漏洞响应平台真实提交表单：自动按「单位名称+存在XX漏洞」生成标题、抽取标准主域名、自动剥离「简要描述」中的 URL 避免驳回，并附补天必传截图检查清单。"
+                : "自动清洗内部机器日志、执行身份证/手机号/Token 脱敏体检与国内 SRC 定级复核，按平台分栏一键复制提交。"}
           </DialogDescription>
         </DialogHeader>
 
@@ -733,8 +870,223 @@ export function SubmissionWorkbenchDialog({
                   />
                 </div>
               </div>
+            ) : resolved === "butian" ? (
+              /* ── REAL 1:1 BUTIAN (补天) SUBMISSION FORM LAYOUT ── */
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 gap-2.5 rounded-lg border border-amber-500/35 bg-background/50 p-3 sm:grid-cols-3">
+                  <div className="space-y-1">
+                    <Label className="text-[11px] text-muted-foreground">厂商名称（企业/单位全称）</Label>
+                    <Input
+                      value={btVendorName}
+                      onChange={(e) => setBtVendorName(e.target.value)}
+                      placeholder="填写准确厂商/企业全称"
+                      className="h-8 text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <Label className="text-[11px] text-muted-foreground">域名或ip（标准主域名）</Label>
+                      {btRootDomain && (
+                        <button
+                          type="button"
+                          onClick={() => void copyText("补天标准主域名", btRootDomain)}
+                          className="text-[10px] text-cyan-300 hover:underline"
+                        >
+                          复制
+                        </button>
+                      )}
+                    </div>
+                    <Input
+                      value={btRootDomain}
+                      onChange={(e) => setBtRootDomain(e.target.value)}
+                      placeholder="例如：example.com（标准主域名）"
+                      className="h-8 font-mono text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[11px] text-muted-foreground">漏洞类别</Label>
+                    <Select value={btVulnClass} onValueChange={setBtVulnClass}>
+                      <SelectTrigger className="h-8 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="Web漏洞">Web漏洞（专属SRC统一选此项）</SelectItem>
+                        <SelectItem value="IoT漏洞">IoT漏洞</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="space-y-1 sm:col-span-2">
+                    <div className="flex items-center justify-between">
+                      <Label className="text-[11px] text-muted-foreground">漏洞标题（补天格式：单位名称+存在XX漏洞）</Label>
+                      <button
+                        type="button"
+                        onClick={() => void copyText("补天漏洞标题", btTitle)}
+                        className="text-[10px] text-cyan-300 hover:underline"
+                      >
+                        复制标题
+                      </button>
+                    </div>
+                    <Input
+                      value={btTitle}
+                      onChange={(e) => setBtTitle(e.target.value)}
+                      className="h-8 text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[11px] text-muted-foreground">漏洞等级</Label>
+                    <Select value={btSeverity} onValueChange={setBtSeverity}>
+                      <SelectTrigger className="h-8 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="低危">低危</SelectItem>
+                        <SelectItem value="中危">中危</SelectItem>
+                        <SelectItem value="高危">高危</SelectItem>
+                        <SelectItem value="严重">严重</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <Label className="text-[11px] text-muted-foreground">漏洞类型（一级）</Label>
+                    <Select value={btEventType} onValueChange={setBtEventType}>
+                      <SelectTrigger className="h-8 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="事件型">事件型</SelectItem>
+                        <SelectItem value="通用型">通用型</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[11px] text-muted-foreground">漏洞类型（二级分类）</Label>
+                    <Select value={btSubType} onValueChange={setBtSubType}>
+                      <SelectTrigger className="h-8 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {EDUSRC_CATEGORIES.map((c) => (
+                          <SelectItem key={c} value={c}>
+                            {c}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[11px] text-muted-foreground">漏洞权重提示（以爱站为准）</Label>
+                    <Input
+                      value={btWeight}
+                      onChange={(e) => setBtWeight(e.target.value)}
+                      className="h-8 text-[11px]"
+                    />
+                  </div>
+                </div>
+
+                {/* Butian 漏洞URL */}
+                <div className="space-y-1.5 rounded-lg border border-border/70 bg-background/50 p-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <span className="text-xs font-medium text-cyan-200">漏洞URL</span>
+                      <span className="ml-2 text-[10px] text-muted-foreground">以 http:// 或 https:// 开头（多条时点补天「+添加URL」逐条填入）</span>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-6 gap-1 px-2 text-[10px]"
+                      onClick={() => void copyText("补天漏洞URL", eduUrlsText.trim())}
+                    >
+                      <CopyIcon className="size-3" />
+                      复制 URL
+                    </Button>
+                  </div>
+                  <Textarea
+                    rows={2}
+                    value={eduUrlsText}
+                    onChange={(e) => setEduUrlsText(e.target.value)}
+                    className="font-mono text-[11px]"
+                  />
+                </div>
+
+                {/* Butian 简要描述 (Strictly URL-free!) */}
+                <div className="space-y-1.5 rounded-lg border border-amber-500/35 bg-background/50 p-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <span className="text-xs font-medium text-amber-300">简要描述</span>
+                      <span className="ml-2 text-[10px] text-amber-200/80">已按补天规范自动剥离 URL 与路径（请勿在此填具体 URL）</span>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-6 gap-1 px-2 text-[10px]"
+                      onClick={() => void copyText("补天简要描述", btBrief)}
+                    >
+                      <CopyIcon className="size-3" />
+                      复制简要描述
+                    </Button>
+                  </div>
+                  <Textarea
+                    rows={2}
+                    value={btBrief}
+                    onChange={(e) => setBtBrief(e.target.value)}
+                    className="text-xs leading-relaxed"
+                  />
+                </div>
+
+                {/* Butian 详细细节 */}
+                <div className="space-y-1.5 rounded-lg border border-emerald-500/35 bg-background/50 p-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <span className="text-xs font-medium text-emerald-300">详细细节</span>
+                      <span className="ml-2 text-[10px] text-muted-foreground">记得本地上传「① 复现截图 + ② 厂商归属证明截图」（勿复制粘贴图片）</span>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="h-6 gap-1 bg-emerald-500 px-2.5 text-[10px] text-slate-950 hover:bg-emerald-400"
+                      onClick={() => void copyText("补天详细细节", btDetail)}
+                    >
+                      <CopyIcon className="size-3" />
+                      复制详细细节
+                    </Button>
+                  </div>
+                  <Textarea
+                    rows={9}
+                    value={btDetail}
+                    onChange={(e) => setBtDetail(e.target.value)}
+                    className="font-mono text-[11px] leading-relaxed"
+                  />
+                </div>
+
+                {/* Butian 修复方案 & 所属行业 */}
+                <div className="space-y-1.5 rounded-lg border border-border/70 bg-background/50 p-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-cyan-200">修复方案（独立框） · 所属行业参考：{btIndustryHint}</span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-6 gap-1 px-2 text-[10px]"
+                      onClick={() => void copyText("补天修复方案", btRemediation)}
+                    >
+                      <CopyIcon className="size-3" />
+                      复制修复方案
+                    </Button>
+                  </div>
+                  <Textarea
+                    rows={3}
+                    value={btRemediation}
+                    onChange={(e) => setBtRemediation(e.target.value)}
+                    className="text-xs leading-relaxed"
+                  />
+                </div>
+              </div>
             ) : (
-              /* ── OTHER PLATFORMS (ENTERPRISE / BUTIAN / CNVD) ── */
+              /* ── OTHER PLATFORMS (ENTERPRISE / CNVD) ── */
               <div className="space-y-2.5">
                 {[
                   { label: "1. 漏洞标题", value: copyTitle, rows: "max-h-14" },
@@ -780,6 +1132,16 @@ export function SubmissionWorkbenchDialog({
             >
               <CopyIcon className="size-3.5" />
               一键复制 EDUSRC「内容」详情
+            </Button>
+          ) : resolved === "butian" ? (
+            <Button
+              type="button"
+              disabled={loading || !finding}
+              onClick={() => void copyText("补天「详细细节」", btDetail)}
+              className="gap-1.5"
+            >
+              <CopyIcon className="size-3.5" />
+              一键复制补天「详细细节」
             </Button>
           ) : (
             <Button
