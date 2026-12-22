@@ -120,6 +120,9 @@ func (s *Server) workbenchAutoPilotPrepareWeb(w http.ResponseWriter, r *http.Req
 			"hosts_probed":       len(surface.Hosts),
 			"fingerprints":       len(surface.Fingerprints),
 			"endpoints":          len(surface.Endpoints),
+			"async_chunks":       surface.AsyncChunksFetched,
+			"source_maps":        len(surface.SourceMaps),
+			"nuclei_tags":        surface.RecommendedNucleiTags,
 			"unauth_signal_hits": hitCount,
 		},
 		"task_draft": draft,
@@ -189,18 +192,38 @@ func buildAutoPilotWebDraft(req autoPilotWebRequest, surface *agent.SurfaceScanR
 	}
 
 	var goal strings.Builder
-	fmt.Fprintf(&goal, "对已授权目标 %s （主域 %s 及其自有子域）立即执行安全评估并产出可复现的高价值漏洞发现（报告标准：%s）。\n", cleanTarget, root, resolvedPlat.LabelZH())
+	fmt.Fprintf(&goal, "对已授权目标 %s （主域 %s 及其自有子域）立即执行黑盒安全评估并产出可复现的高价值漏洞（报告标准：%s）。\n", cleanTarget, root, resolvedPlat.LabelZH())
 	goal.WriteString("直接调用工具执行，无需等待人工确认参数：\n")
-	goal.WriteString("1. 调用 passive_scope_recon 与 js_surface_extract 盘点存活业务子域（优先非 www 业务/管理/教务/OA/API 子域）并抽取前端接口、隐藏路由与敏感路径。\n")
-	goal.WriteString("2. 重点测试未授权敏感数据读取、越权访问、认证/SSO 缺陷、文件读取/导出/上传风险、业务参数注入/SSRF 与高危组件漏洞；用 WebFetch 与 auth_diff_probe 获取双对照 HTTP 证据（禁用 curl）。\n")
-	goal.WriteString("3. 严格锁面在 " + root + " 及其自有子域内，严禁政府/军事域与关联企业；过滤 CORS/响应头/纯版本/空列表等零危害噪声（身份证泄露须 >3 条有效 18 位号）。")
+	goal.WriteString("1. 用 passive_scope_recon / subfinder+httpx 盘点活跃业务子域，用 js_surface_extract / katana / ffuf / arjun 挖掘深层接口与参数。\n")
+	if len(surface.RecommendedNucleiTags) > 0 {
+		fmt.Fprintf(&goal, "2. 结合前置指纹运行 nuclei 定向标签（%s）并测试未授权、越权、认证/SSO、文件读写与参数注入（WebFetch + auth_diff_probe，禁用 curl）。\n", strings.Join(surface.RecommendedNucleiTags, ","))
+	} else {
+		goal.WriteString("2. 重点测试未授权、越权、认证/SSO、文件读写/导出、业务参数注入/SSRF 与高危组件（nuclei/dalfox/WebFetch/auth_diff_probe，禁用 curl）。\n")
+	}
+	goal.WriteString("3. 严格锁面在 " + root + " 及其子域，严禁政军域与关联企业；过滤零危害噪声（身份证泄露须 >3 条有效 18 位号）。")
 	if strings.TrimSpace(req.ExtraNote) != "" {
 		fmt.Fprintf(&goal, "\n4. 补充重点：%s", strings.TrimSpace(req.ExtraNote))
 	}
 
 	var desc strings.Builder
-	fmt.Fprintf(&desc, "FREEDOM-X10 Web 全自动评估 · 主域 %s · 报告标准 %s · 前置发现 %d 主机 / %d 组件(%d 通用候选) / %d 接口 / %d 匿名信号\n",
-		root, resolvedPlat.LabelZH(), len(surface.Hosts), len(surface.Fingerprints), genericCount, len(surface.Endpoints), len(hitLines))
+	fmt.Fprintf(&desc, "FREEDOM-X10 Web 黑盒全自动评估 · 主域 %s · 报告标准 %s · 前置发现 %d 主机 / %d 组件(%d 通用候选) / %d 接口 / %d 异步Chunk / %d SourceMap / %d 匿名信号\n",
+		root, resolvedPlat.LabelZH(), len(surface.Hosts), len(surface.Fingerprints), genericCount, len(surface.Endpoints), surface.AsyncChunksFetched, len(surface.SourceMaps), len(hitLines))
+	if len(surface.RecommendedNucleiTags) > 0 || surface.SuggestedNucleiCmd != "" {
+		fmt.Fprintf(&desc, "\n[推荐定向 Nuclei 标签与命令]\n- Tags: %s\n- Command: %s\n", strings.Join(surface.RecommendedNucleiTags, ", "), surface.SuggestedNucleiCmd)
+	}
+	if len(surface.SourceMaps) > 0 {
+		var smLines []string
+		for _, sm := range surface.SourceMaps {
+			smLines = append(smLines, fmt.Sprintf("- %s (%d 源文件, %dB · 样本: %s)", sm.MapURL, sm.SourceCount, sm.Bytes, strings.Join(sm.SampleSources, ", ")))
+		}
+		desc.WriteString("\n[已暴露前端 SourceMap (.js.map)]\n" + strings.Join(smLines, "\n") + "\n")
+	}
+	if len(surface.APIBasePrefixes) > 0 {
+		fmt.Fprintf(&desc, "\n[前端 API 前缀] %s\n", strings.Join(surface.APIBasePrefixes, ", "))
+	}
+	if len(surface.ParamHints) > 0 {
+		fmt.Fprintf(&desc, "\n[高频敏感业务参数线索] %s\n", strings.Join(surface.ParamHints, ", "))
+	}
 	if len(hitLines) > 0 {
 		desc.WriteString("\n[前置匿名差分命中]\n" + strings.Join(hitLines, "\n") + "\n")
 	}

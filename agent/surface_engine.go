@@ -31,11 +31,12 @@ type SurfaceScanRequest struct {
 
 // ProductFingerprint identifies a detected web product/framework/component.
 type ProductFingerprint struct {
-	Product          string `json:"product"`
-	Category         string `json:"category"` // oa / framework / middleware / devops / auth / cms / spa
-	VersionHint      string `json:"version_hint,omitempty"`
-	Evidence         string `json:"evidence"`
-	GenericCandidate bool   `json:"generic_candidate"` // true = product-level (A-class / CNVD candidate)
+	Product          string   `json:"product"`
+	Category         string   `json:"category"` // oa / framework / middleware / devops / auth / cms / spa
+	VersionHint      string   `json:"version_hint,omitempty"`
+	Evidence         string   `json:"evidence"`
+	GenericCandidate bool     `json:"generic_candidate"` // true = product-level (A-class / CNVD candidate)
+	NucleiTags       []string `json:"nuclei_tags,omitempty"`
 }
 
 // TieredHost represents one probed in-scope host with L0-L3 triage and fingerprints.
@@ -68,17 +69,23 @@ type SemanticAPIEndpoint struct {
 
 // SurfaceScanResult is the structured output of the deterministic Web engine.
 type SurfaceScanResult struct {
-	RootDomain       string                `json:"root_domain"`
-	StartedAt        string                `json:"started_at"`
-	DurationMs       int64                 `json:"duration_ms"`
-	PassiveSubdomains []string             `json:"passive_subdomains"`
-	PassiveSources   map[string]int        `json:"passive_sources"`
-	Hosts            []TieredHost          `json:"hosts"`
-	Fingerprints     []ProductFingerprint  `json:"fingerprints"`
-	Endpoints        []SemanticAPIEndpoint `json:"endpoints"`
-	HiddenRoutes     []string              `json:"hidden_routes"`
-	SecretHints      []string              `json:"secret_hints"`
-	Warnings         []string              `json:"warnings,omitempty"`
+	RootDomain            string                `json:"root_domain"`
+	StartedAt             string                `json:"started_at"`
+	DurationMs            int64                 `json:"duration_ms"`
+	PassiveSubdomains     []string              `json:"passive_subdomains"`
+	PassiveSources        map[string]int        `json:"passive_sources"`
+	Hosts                 []TieredHost          `json:"hosts"`
+	Fingerprints          []ProductFingerprint  `json:"fingerprints"`
+	Endpoints             []SemanticAPIEndpoint `json:"endpoints"`
+	HiddenRoutes          []string              `json:"hidden_routes"`
+	SecretHints           []string              `json:"secret_hints"`
+	AsyncChunksFetched    int                   `json:"async_chunks_fetched"`
+	SourceMaps            []SourceMapExposure   `json:"source_maps,omitempty"`
+	APIBasePrefixes       []string              `json:"api_base_prefixes,omitempty"`
+	ParamHints            []string              `json:"param_hints,omitempty"`
+	RecommendedNucleiTags []string              `json:"recommended_nuclei_tags,omitempty"`
+	SuggestedNucleiCmd    string                `json:"suggested_nuclei_cmd,omitempty"`
+	Warnings              []string              `json:"warnings,omitempty"`
 }
 
 // AuthDiffMatrixRequest runs structured read-only anon vs account A vs account B comparison.
@@ -142,6 +149,13 @@ var curatedProductSignatures = []fpSignature{
 	{product: "Grafana", category: "devops", genericCandidate: true, bodyNeedles: []string{"grafana", "grafanaBootData"}},
 	{product: "Kibana", category: "devops", genericCandidate: true, headerNeedle: "kbn-name", bodyNeedles: []string{"kibana", "kbn-version"}},
 	{product: "Harbor Registry", category: "devops", genericCandidate: true, bodyNeedles: []string{"harbor", "/api/v2.0/systeminfo"}},
+	{product: "UEditor 富文本组件", category: "cms", genericCandidate: true, bodyNeedles: []string{"ueditor.config.js", "ueditor.all.min.js", "/ueditor/php/controller.php", "/ueditor/jsp/controller.jsp"}},
+	{product: "GraphQL Endpoint", category: "framework", genericCandidate: true, bodyNeedles: []string{"__schema", "graphql playground", "graphiql", "/graphql"}},
+	{product: "Keycloak IAM", category: "auth", genericCandidate: true, bodyNeedles: []string{"keycloak", "/realms/", "kc-login"}},
+	{product: "Zabbix Monitor", category: "devops", genericCandidate: true, cookieNeedle: "zbx_session", bodyNeedles: []string{"zabbix", "zbx_sessionid"}},
+	{product: "SonarQube", category: "devops", genericCandidate: true, bodyNeedles: []string{"sonarqube", "/api/system/status"}},
+	{product: "JumpServer 堡垒机", category: "devops", genericCandidate: true, bodyNeedles: []string{"jumpserver", "luna/", "jms_"}},
+	{product: "禅道项目管理 (ZenTao)", category: "oa", genericCandidate: true, cookieNeedle: "zentaosid", bodyNeedles: []string{"zentao", "zentaosid", "禅道"}},
 	{product: "Next.js", category: "spa", genericCandidate: false, headerNeedle: "next.js", bodyNeedles: []string{"/_next/static/", "__next_data__"}},
 	{product: "Nuxt / Vue SPA", category: "spa", genericCandidate: false, bodyNeedles: []string{"__nuxt", "data-v-", "element-ui", "el-button", "ant-design-vue"}},
 	{product: "React / Ant Design SPA", category: "spa", genericCandidate: false, bodyNeedles: []string{"ant-pro", "react-root", "umi.js", "__webpack_require__"}},
@@ -209,6 +223,7 @@ func FingerprintProduct(headers http.Header, body string) []ProductFingerprint {
 			VersionHint:      ver,
 			Evidence:         matchedEvidence,
 			GenericCandidate: sig.genericCandidate,
+			NucleiTags:       NucleiTagsForProduct(sig.product),
 		})
 	}
 	return out
@@ -564,6 +579,13 @@ func RunSurfaceScan(ctx context.Context, req SurfaceScanRequest) (*SurfaceScanRe
 	epMap := map[string]SemanticAPIEndpoint{}
 	hiddenSet := map[string]struct{}{}
 	secretSet := map[string]struct{}{}
+	basePrefixSet := map[string]struct{}{}
+	paramHintSet := map[string]struct{}{}
+	sourceMapSeen := map[string]struct{}{}
+	sourceMapProbes := 0
+	asyncChunksTotal := 0
+	const maxSourceMapProbes = 6
+	const maxAsyncChunksTotal = 12
 	discoveredSubs := map[string]struct{}{}
 	for _, s := range res.PassiveSubdomains {
 		discoveredSubs[s] = struct{}{}
@@ -629,17 +651,79 @@ func RunSurfaceScan(ctx context.Context, req SurfaceScanRequest) (*SurfaceScanRe
 			localCrypto := map[string]struct{}{}
 
 			extractFromSource(body, root, hostAPIs, localHidden, localSubs, localMaps, localCrypto, localSecrets)
+			for _, bp := range ExtractAPIBasePrefixes(body) {
+				basePrefixSet[bp] = struct{}{}
+			}
+			for _, ph := range ExtractHiddenParamHints(body) {
+				paramHintSet[ph] = struct{}{}
+			}
 			scriptURLs := extractSameDomainScripts(body, baseU, root, maxScripts)
+			fetchedScripts := map[string]struct{}{}
+			asyncCandidates := make([]string, 0, 8)
 			for _, su := range scriptURLs {
 				if ctx.Err() != nil {
 					break
 				}
+				fetchedScripts[su] = struct{}{}
 				stJS, _, jsBody, jsCls, jsErr := safeReadOnlyGETWithHeaders(ctx, client, su, nil, root)
 				if jsErr != nil || stJS >= 400 || jsCls.TripsBreaker() {
 					continue
 				}
 				scriptsFetched++
 				extractFromSource(jsBody, root, hostAPIs, localHidden, localSubs, localMaps, localCrypto, localSecrets)
+				for _, bp := range ExtractAPIBasePrefixes(jsBody) {
+					basePrefixSet[bp] = struct{}{}
+				}
+				for _, ph := range ExtractHiddenParamHints(jsBody) {
+					paramHintSet[ph] = struct{}{}
+				}
+				if scriptParsed, pErr := url.Parse(su); pErr == nil {
+					if asyncChunksTotal < maxAsyncChunksTotal {
+						asyncCandidates = append(asyncCandidates, ExtractWebpackViteChunks(jsBody, scriptParsed, root, 6)...)
+					}
+					if sourceMapProbes < maxSourceMapProbes {
+						for _, mapURL := range ExtractSourceMapCandidates(jsBody, scriptParsed, root) {
+							if sourceMapProbes >= maxSourceMapProbes || ctx.Err() != nil {
+								break
+							}
+							if _, dup := sourceMapSeen[mapURL]; dup {
+								continue
+							}
+							sourceMapSeen[mapURL] = struct{}{}
+							sourceMapProbes++
+							stMap, _, mapBody, mapCls, mapErr := safeReadOnlyGETWithHeaders(ctx, client, mapURL, nil, root)
+							if mapErr == nil && stMap == 200 && !mapCls.TripsBreaker() {
+								if sm, ok := ParseSourceMapSummary(mapURL, su, mapBody); ok {
+									res.SourceMaps = append(res.SourceMaps, *sm)
+								}
+							}
+						}
+					}
+				}
+			}
+
+			// Recursively inspect top-priority Webpack/Vite async lazy chunks (strictly in-scope)
+			for _, chunkURL := range asyncCandidates {
+				if ctx.Err() != nil || asyncChunksTotal >= maxAsyncChunksTotal {
+					break
+				}
+				if _, already := fetchedScripts[chunkURL]; already {
+					continue
+				}
+				fetchedScripts[chunkURL] = struct{}{}
+				stC, _, chunkBody, chunkCls, chunkErr := safeReadOnlyGETWithHeaders(ctx, client, chunkURL, nil, root)
+				if chunkErr != nil || stC >= 400 || chunkCls.TripsBreaker() {
+					continue
+				}
+				asyncChunksTotal++
+				scriptsFetched++
+				extractFromSource(chunkBody, root, hostAPIs, localHidden, localSubs, localMaps, localCrypto, localSecrets)
+				for _, bp := range ExtractAPIBasePrefixes(chunkBody) {
+					basePrefixSet[bp] = struct{}{}
+				}
+				for _, ph := range ExtractHiddenParamHints(chunkBody) {
+					paramHintSet[ph] = struct{}{}
+				}
 			}
 
 			// Feed newly discovered same-domain business subdomains into the queue (prioritized!)
@@ -718,6 +802,18 @@ func RunSurfaceScan(ctx context.Context, req SurfaceScanRequest) (*SurfaceScanRe
 
 	res.HiddenRoutes = sortedKeys(hiddenSet, 60)
 	res.SecretHints = sortedKeys(secretSet, 30)
+	res.AsyncChunksFetched = asyncChunksTotal
+	res.APIBasePrefixes = sortedKeys(basePrefixSet, 12)
+	res.ParamHints = sortedKeys(paramHintSet, 30)
+
+	tagSet := map[string]struct{}{}
+	for _, fp := range res.Fingerprints {
+		for _, t := range fp.NucleiTags {
+			tagSet[t] = struct{}{}
+		}
+	}
+	res.RecommendedNucleiTags = sortedKeys(tagSet, 16)
+	res.SuggestedNucleiCmd = BuildSuggestedNucleiCommand(res.RecommendedNucleiTags, targetURL)
 	res.DurationMs = time.Since(start).Milliseconds()
 	return res, nil
 }
